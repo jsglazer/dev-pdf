@@ -402,7 +402,7 @@ describe("DocumentController: annotate mode", () => {
     controller.setMode("markup", 1);
     expect(controller.escape()).toBe(false); // no live editor mounted
     let answer = true;
-    const handle = { escapeToSelect: vi.fn(() => answer), insertRich: vi.fn(), updateRich: vi.fn() };
+    const handle = { escapeToSelect: vi.fn(() => answer), usesArrowKeys: vi.fn(() => false), insertRich: vi.fn(), updateRich: vi.fn() };
     controller.setLiveEditor(handle);
     expect(controller.escape()).toBe(true);
     answer = false;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { navKey, pageForInput, printedLabel, textColumn } from "../src/components/pageNav";
+import { arrowStep, navKey, pageForInput, printedLabel, textColumn } from "../src/components/pageNav";
 import { ZoomController } from "../src/geometry/zoom";
 
 const key = (k: string, mods: Partial<Record<"metaKey" | "ctrlKey" | "altKey" | "shiftKey", boolean>> = {}) => ({
@@ -64,10 +64,26 @@ describe("Update009: navigation keys", () => {
     expect(navKey(key("ArrowDown", { altKey: true }))).toBe("nextPage");
   });
   it("leaves other keys alone", () => {
-    expect(navKey(key("ArrowUp"))).toBeNull();
+    expect(navKey(key("ArrowUp", { shiftKey: true }))).toBeNull();
+    expect(navKey(key("ArrowLeft", { altKey: true }))).toBeNull();
+    expect(navKey(key("ArrowRight", { metaKey: true }))).toBeNull();
     expect(navKey(key("ArrowDown", { metaKey: true, shiftKey: true }))).toBeNull();
     expect(navKey(key("Home", { shiftKey: true }))).toBeNull();
     expect(navKey(key("ArrowUp", { metaKey: true, altKey: true }))).toBeNull();
     expect(navKey(key("End", { ctrlKey: true }))).toBeNull();
+  });
+});
+
+describe("Update011: arrow keys", () => {
+  it("← / → jump a page, ↑ / ↓ are left to the scroller", () => {
+    expect(navKey(key("ArrowLeft"))).toBe("previousPage");
+    expect(navKey(key("ArrowRight"))).toBe("nextPage");
+    expect(navKey(key("ArrowUp"))).toBe("up");
+    expect(navKey(key("ArrowDown"))).toBe("down");
+  });
+  it("↑ / ↓ jump a page only in Fit Page with the whole page in view", () => {
+    expect(arrowStep(true, 780, 800)).toBe("page");
+    expect(arrowStep(false, 780, 800)).toBe("scroll");
+    expect(arrowStep(true, 900, 800)).toBe("scroll");
   });
 });

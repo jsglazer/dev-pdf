@@ -8,7 +8,7 @@ Only the latest released version of DevPDF receives fixes. Please update to the 
 
 Please report security issues privately rather than opening a public issue:
 
-- Use GitHub's **"Report a vulnerability"** button (Security tab → Privately report a vulnerability): <https://github.com/jsglazer/pdf-dev/security/advisories/new>
+- Use GitHub's **"Report a vulnerability"** button (Security tab → Privately report a vulnerability): <https://github.com/jsglazer/dev-pdf/security/advisories/new>
 - or open a regular issue **without** sensitive details and ask for a private channel.
 
 Please include reproduction steps and the version you are running (see the app's About window). We aim to acknowledge reports within 14 days and to release a fix in a subsequent version.

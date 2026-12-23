@@ -38,6 +38,8 @@ export type RichKind = "equation" | "markdown";
 export interface LiveEditorHandle {
   /** Esc in Markup (Update007): switch to the selection tool when nothing is selected or being drawn. */
   escapeToSelect(): boolean;
+  /** Arrow keys (Update011): true while the editor needs them itself (moving a selected element, editing text, an open menu). */
+  usesArrowKeys(): boolean;
   insertRich(kind: RichKind, source: string): void;
   updateRich(id: string, source: string): void;
 }
@@ -281,6 +283,9 @@ export class DocumentController {
     if (this.state.mode === "markup") return this.liveEditor?.escapeToSelect() ?? false;
     return false;
   };
+
+  /** True while the live Excalidraw editor needs the arrow keys, so they must not move the page (Update011). */
+  editorUsesArrowKeys = (): boolean => this.state.mode === "markup" && (this.liveEditor?.usesArrowKeys() ?? false);
 
   setLiveEditor = (handle: LiveEditorHandle | null): void => {
     this.liveEditor = handle;

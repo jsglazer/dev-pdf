@@ -112,19 +112,21 @@ export function LiveMarkupLayer(props: LiveMarkupLayerProps) {
         ? { kind: EQUATION_KIND, latex: normalizeLatex(source), color: st.currentItemStrokeColor }
         : { kind: MARKDOWN_KIND, markdown: source.replace(/\s+$/, ""), color: st.currentItemStrokeColor, fontSize: st.currentItemFontSize };
     };
+    /** Something is selected, being drawn or edited, or open, so Excalidraw needs its own keys (Esc to finish or dismiss it, arrows to move it). */
+    const isBusy = (api: ExcalidrawImperativeAPI): boolean => {
+      const st = api.getAppState() as unknown as Record<string, unknown> & { selectedElementIds: Record<string, boolean> };
+      return (
+        Object.values(st.selectedElementIds).some(Boolean) ||
+        ["newElement", "editingTextElement", "editingLinearElement", "openDialog", "openPopup", "openMenu", "contextMenu"].some((k) => st[k])
+      );
+    };
     const handle: LiveEditorHandle = {
+      usesArrowKeys: () => apiRef.current !== null && isBusy(apiRef.current),
       escapeToSelect() {
         const api = apiRef.current;
-        if (!api) return false;
-        const st = api.getAppState() as unknown as Record<string, unknown> & {
-          activeTool: { type: string };
-          selectedElementIds: Record<string, boolean>;
-        };
-        // Something to finish or dismiss first: Excalidraw's own Esc handles it (deselect, end editing).
-        const busy =
-          Object.values(st.selectedElementIds).some(Boolean) ||
-          ["newElement", "editingTextElement", "editingLinearElement", "openDialog", "openPopup", "openMenu", "contextMenu"].some((k) => st[k]);
-        if (busy || st.activeTool.type === "selection" || st.activeTool.type === "lasso") return false;
+        if (!api || isBusy(api)) return false;
+        const type: string = api.getAppState().activeTool.type;
+        if (type === "selection" || type === "lasso") return false;
         api.setActiveTool({ type: "selection" });
         return true;
       },

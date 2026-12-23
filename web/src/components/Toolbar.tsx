@@ -57,8 +57,10 @@ export function Toolbar(p: Props) {
         onSubmit={(e) => {
           e.preventDefault();
           const n = pageForInput(pageInput, p.pageLabels, p.pageCount);
-          if (n !== null) p.onGoTo(n);
-          else setPageInput(String(p.currentPage));
+          if (n !== null) {
+            p.onGoTo(n);
+            (document.activeElement as HTMLElement | null)?.blur(); // the arrow keys move the page again (Update011)
+          } else setPageInput(String(p.currentPage));
         }}
       >
         <input
@@ -80,7 +82,10 @@ export function Toolbar(p: Props) {
         className="page-list"
         aria-label="Page list"
         value={p.currentPage}
-        onChange={(e) => p.onGoTo(Number(e.target.value))}
+        onChange={(e) => {
+          p.onGoTo(Number(e.target.value));
+          e.target.blur(); // the arrow keys move the page again (Update011)
+        }}
       >
         {Array.from({ length: p.pageCount }, (_, i) => (
           <option key={i + 1} value={i + 1}>

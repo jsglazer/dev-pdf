@@ -103,7 +103,7 @@ describe("DocumentController equation / Markdown commands", () => {
     controller.start();
     expect(controller.commitRich("equation", "x", null)).toBe(false); // no live editor yet
 
-    const handle = { escapeToSelect: vi.fn(() => false), insertRich: vi.fn(), updateRich: vi.fn() };
+    const handle = { escapeToSelect: vi.fn(() => false), usesArrowKeys: vi.fn(() => false), insertRich: vi.fn(), updateRich: vi.fn() };
     controller.setLiveEditor(handle);
     expect(controller.getState().canInsertRich).toBe(true);
     expect(controller.commitRich("equation", "x^2", null)).toBe(true);

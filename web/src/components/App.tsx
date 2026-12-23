@@ -41,6 +41,8 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
   const [zoomCommand, setZoomCommand] = useState<{ kind: ZoomKind; nonce: number } | null>(null);
   const [richDialog, setRichDialog] = useState<{ kind: RichKind; source: string; editId: string | null } | null>(null);
   const [navigateTo, setNavigateTo] = useState<{ page: number; y?: number; end?: boolean; nonce: number } | null>(null);
+  /** ↑ / ↓ (Update011): the scroller scrolls, or jumps a page in Fit Page. */
+  const [arrowCommand, setArrowCommand] = useState<{ direction: 1 | -1; nonce: number } | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("bookmarks");
   const [renameRequest, setRenameRequest] = useState<{ id: string; nonce: number } | null>(null);
@@ -162,7 +164,7 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
     [state.pageSizes.length],
   );
 
-  // Update009: Home / ⌘↑ go to the top of the file, End / ⌘↓ to the end, ⌥↑ / ⌥↓ one page up / down. Capture phase, so the live Excalidraw editor never takes them; fields and dialogs keep their keys.
+  // Update009: Home / ⌘↑ go to the top of the file, End / ⌘↓ to the end, ⌥↑ / ⌥↓ one page up / down. Update011: ← / → one page, ↑ / ↓ scroll (a page at a time in Fit Page). Capture phase, so the live Excalidraw editor never takes them, except plain arrows while it needs them (a selected element); fields and dialogs keep their keys.
   const pageCount = state.pageSizes.length;
   useEffect(() => {
     if (dialogOpen) return;
@@ -171,15 +173,18 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
       if (!nav) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+      const plainArrow = e.key.startsWith("Arrow") && !e.metaKey && !e.altKey;
+      if (plainArrow && controller.editorUsesArrowKeys()) return;
       e.preventDefault();
       e.stopPropagation();
-      if (nav === "top") goTo(1);
+      if (nav === "up" || nav === "down") setArrowCommand((prev) => ({ direction: nav === "down" ? 1 : -1, nonce: (prev?.nonce ?? 0) + 1 }));
+      else if (nav === "top") goTo(1);
       else if (nav === "end") setNavigateTo((prev) => ({ page: pageCount || 1, end: true, nonce: (prev?.nonce ?? 0) + 1 }));
       else goTo(currentPage + (nav === "nextPage" ? 1 : -1));
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [dialogOpen, goTo, currentPage, pageCount]);
+  }, [dialogOpen, goTo, currentPage, pageCount, controller]);
 
   // Update009: track whether PDF text is selected, so the Annotate colours can mark it.
   useEffect(() => {
@@ -421,6 +426,7 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
           scheduler={scheduler}
           zoomCommand={zoomCommand}
           navigateTo={navigateTo}
+          arrowCommand={arrowCommand}
           onCurrentPageChange={setCurrentPage}
           equations={equations}
           annot={state.annot}

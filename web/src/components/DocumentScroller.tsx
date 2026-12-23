@@ -16,7 +16,7 @@ import { CANCEL_ANNOT_DRAG_EVENT, FingerPan, noteStylus, routePointer, routeWhee
 import type { PreviewCache } from "./previewCache";
 import type { EquationRenderer } from "../equations/equation";
 import type { SearchHighlights } from "./FindBar";
-import { textColumn } from "./pageNav";
+import { ARROW_SCROLL_PX, arrowStep, textColumn } from "./pageNav";
 
 /** Toolbar zoom: in / out, Fit Width, and (Update009) Fit Page and Fit Text. */
 export type ZoomKind = "in" | "out" | "fit" | "fitPage" | "fitText";
@@ -40,6 +40,8 @@ interface Props {
   zoomCommand: { kind: ZoomKind; nonce: number } | null;
   /** `y`: points from the top of the page to bring into view (an annotation in the sidebar). `end`: scroll to the very end of the document (End / ⌘↓). */
   navigateTo: { page: number; y?: number; end?: boolean; nonce: number } | null;
+  /** ↑ (-1) / ↓ (1), Update011: scroll, or jump a page in Fit Page. */
+  arrowCommand?: { direction: 1 | -1; nonce: number } | null;
   onCurrentPageChange: (page: number) => void;
   equations: EquationRenderer;
   annot: AnnotState;
@@ -63,6 +65,8 @@ export function DocumentScroller(props: Props) {
   const [scrollTop, setScrollTop] = useState(0);
   const [scale, setScale] = useState(1);
   const [fitted, setFitted] = useState(false);
+  /** In Fit Page (the default on open) until any other zoom (Update011). */
+  const fitPageMode = useRef(true);
 
   zoomRef.current ??= new ZoomController(1);
   const zoom = zoomRef.current;
@@ -131,6 +135,7 @@ export function DocumentScroller(props: Props) {
   };
 
   const commitZoom = (target: number, anchor: { x: number; y: number }) => {
+    fitPageMode.current = false;
     const el = scrollerRef.current;
     const scroll = { left: el?.scrollLeft ?? 0, top: el?.scrollTop ?? 0 };
     const commit = zoom.zoomTo(target, anchor, scroll);
@@ -153,6 +158,7 @@ export function DocumentScroller(props: Props) {
     } else if (kind === "fitPage") {
       // Fit Page: the page showing, whole, at the top of the viewport.
       const page = pageShowing();
+      fitPageMode.current = true;
       const next = zoom.zoomTo(fitPageScaleFor(page), { x: 0, y: 0 }, { left: 0, top: 0 }).scale;
       applyZoom(next, { left: 0, top: scrollTopForPage(computeLayout(source.pageSizes, next), page) });
     } else if (kind === "fitText") {
@@ -170,6 +176,7 @@ export function DocumentScroller(props: Props) {
           commitZoom(zoom.fitWidthScale(vp.width, maxPageWidth, FIT_MARGIN_PX), { x: 0, y: 0 });
           return;
         }
+        fitPageMode.current = false;
         const next = zoom.zoomTo(zoom.fitTextScale(vp.width, column.right - column.left, FIT_MARGIN_PX), { x: 0, y: 0 }, { left: 0, top: 0 }).scale;
         const slot = computeLayout(source.pageSizes, next).slots[page - 1];
         if (!slot) return;
@@ -195,6 +202,21 @@ export function DocumentScroller(props: Props) {
     else el.scrollTop = scrollTopForPage(layout, page) + (y !== undefined ? Math.max(0, y * layout.scale - el.clientHeight / 4) : 0);
     setScrollTop(el.scrollTop);
   }, [props.navigateTo?.nonce]);
+
+  // ↑ / ↓ (Update011): a page at a time in Fit Page, otherwise a short scroll.
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!props.arrowCommand || !el) return;
+    const { direction } = props.arrowCommand;
+    const page = pageShowing();
+    if (arrowStep(fitPageMode.current, layout.slots[page - 1]?.height ?? 0, viewportNow().height) === "page") {
+      const target = Math.min(Math.max(1, page + direction), layout.slots.length);
+      el.scrollTop = scrollTopForPage(layout, target);
+    } else {
+      el.scrollTop += direction * ARROW_SCROLL_PX;
+    }
+    setScrollTop(el.scrollTop);
+  }, [props.arrowCommand?.nonce]);
 
   // Report the current page; in markup mode move the live instance after scrolling settles (D5).
   const { onCurrentPageChange } = props;
@@ -239,6 +261,7 @@ export function DocumentScroller(props: Props) {
       e.stopPropagation();
       if (!zoom.isGestureActive) return;
       const commit = zoom.endGesture();
+      fitPageMode.current = false;
       const ps = pageStack();
       if (ps) ps.style.transform = "";
       pendingScroll.current = commit.scroll;

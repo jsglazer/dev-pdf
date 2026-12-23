@@ -33,17 +33,29 @@ export function textColumn(runs: readonly TextRun[], pageWidth: number): { left:
   return right - left > 1 ? { left, right } : null;
 }
 
-export type NavKey = "top" | "end" | "previousPage" | "nextPage";
+export type NavKey = "top" | "end" | "previousPage" | "nextPage" | "up" | "down";
 
-/** Home / ⌘↑ go to the top of the file, End / ⌘↓ to the end, ⌥↑ / ⌥↓ one page up or down. */
+/** Home / ⌘↑ go to the top of the file, End / ⌘↓ to the end, ⌥↑ / ⌥↓ and ← / → one page up or down (Update011). Plain ↑ / ↓ are "up" / "down": the scroller scrolls, or jumps a page in Fit Page (see arrowStep). */
 export function navKey(e: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">): NavKey | null {
   if (e.shiftKey || e.ctrlKey) return null;
   const plain = !e.metaKey && !e.altKey;
   if (plain && e.key === "Home") return "top";
   if (plain && e.key === "End") return "end";
+  if (plain && e.key === "ArrowLeft") return "previousPage";
+  if (plain && e.key === "ArrowRight") return "nextPage";
+  if (plain && e.key === "ArrowUp") return "up";
+  if (plain && e.key === "ArrowDown") return "down";
   if (e.metaKey && !e.altKey && e.key === "ArrowUp") return "top";
   if (e.metaKey && !e.altKey && e.key === "ArrowDown") return "end";
   if (e.altKey && !e.metaKey && e.key === "ArrowUp") return "previousPage";
   if (e.altKey && !e.metaKey && e.key === "ArrowDown") return "nextPage";
   return null;
+}
+
+/** How far one ↑ / ↓ press scrolls, in screen pixels. */
+export const ARROW_SCROLL_PX = 60;
+
+/** What ↑ / ↓ do (Update011): in Fit Page they jump a page; at any other zoom, or when the window has since become too short for the whole page, they scroll, so no part of a page is out of reach. */
+export function arrowStep(fitPage: boolean, pageHeightPx: number, viewportHeightPx: number): "page" | "scroll" {
+  return fitPage && pageHeightPx <= viewportHeightPx ? "page" : "scroll";
 }
