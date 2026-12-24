@@ -212,9 +212,12 @@ function AnnotationsTab({ state, controller, source, onNavigate }: Props) {
   // Text under highlights / underlines without a comment: read lazily per page, cached per document.
   const runsCache = useRef(new Map<number, TextRun[]>());
   const [, setLoaded] = useState(0);
-  useEffect(() => {
+  // The runs belong to one document at its current page rotations (Update014).
+  const cachedFor = useRef(source.pageSizes);
+  if (cachedFor.current !== source.pageSizes) {
+    cachedFor.current = source.pageSizes;
     runsCache.current = new Map();
-  }, [source]);
+  }
   const needPages = [...new Set(all.filter((a) => isTextMarkup(a.kind) && !a.contents.trim()).map((a) => a.page))].filter(
     (pg) => !runsCache.current.has(pg),
   );

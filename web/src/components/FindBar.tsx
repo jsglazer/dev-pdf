@@ -35,7 +35,7 @@ export interface FindState {
  */
 export function useFind(source: PdfDocumentSource | null, currentPage: number, goTo: (page: number, y?: number) => void) {
   const [state, setState] = useState<FindState>({ open: false, query: "", matches: [], current: -1, searching: false, focusNonce: 0, showNonce: 0 });
-  const indexes = useMemo(() => new Map<number, PageTextIndex>(), [source]);
+  const indexes = useMemo(() => new Map<number, PageTextIndex>(), [source, source?.pageRotations]); // a turned page has its text elsewhere
   const pageRef = useRef(currentPage);
   pageRef.current = currentPage;
   const goToRef = useRef(goTo);

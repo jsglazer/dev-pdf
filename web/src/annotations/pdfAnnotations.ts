@@ -9,14 +9,17 @@ import {
   PDFStream,
   PDFString,
   StandardFonts,
+  degrees,
   type PDFFont,
   type PDFObject,
   type PDFPage,
 } from "pdf-lib";
 import {
   displayedToUserMatrix,
+  displayedSize,
   displayedToUserSpace,
   normalizeRotation,
+  turnsBetween,
   userSpaceToDisplayed,
   type PageBox,
   type PageRotation,
@@ -31,6 +34,7 @@ import {
   inkBounds,
   lineStrip,
   freeTextLines,
+  turnAnnot,
   type Annot,
   type AnnotKind,
   type Quad,
@@ -202,6 +206,11 @@ export class AnnotatedPdf {
     return this.geometry.length;
   }
 
+  /** Every page's rotation as last written to (or read from) the file. */
+  get rotations(): readonly PageRotation[] {
+    return this.geometry.map((g) => g.rotation);
+  }
+
   newId(): string {
     return `n${this.nextNew++}`;
   }
@@ -219,13 +228,32 @@ export class AnnotatedPdf {
    * Brings the pdf-lib document in line with `annots` and returns the serialized file. Only annotations
    * that changed since the last call are touched; everything else in the file is carried over as is.
    */
-  save(annots: readonly Annot[], outline?: readonly OutlineItem[]): Promise<Uint8Array> {
+  save(annots: readonly Annot[], outline?: readonly OutlineItem[], rotations?: readonly PageRotation[]): Promise<Uint8Array> {
     const run = this.queue.then(() => {
+      if (rotations) this.applyRotations(rotations);
       if (outline && this.outline) this.outline.apply(outline);
       return this.applyAndSerialize(annots);
     });
     this.queue = run.catch(() => undefined);
     return run;
+  }
+
+  /**
+   * Turns pages (Update014). Marks and ink keep their place in the file when only the page turns, so the record of what was written is turned instead and they are not rewritten; notes and text boxes are, because they stay upright.
+   */
+  private applyRotations(rotations: readonly PageRotation[]): void {
+    this.geometry.forEach((geo, i) => {
+      const rotation = rotations[i];
+      if (rotation === undefined || rotation === geo.rotation) return;
+      const turns = turnsBetween(geo.rotation, rotation);
+      const size = displayedSize(geo.box, geo.rotation);
+      geo.page.setRotation(degrees(rotation));
+      geo.rotation = rotation;
+      for (const [id, json] of this.applied) {
+        const a = JSON.parse(json) as Annot;
+        if (a.page === i + 1 && a.kind !== "note" && a.kind !== "freetext") this.applied.set(id, JSON.stringify(turnAnnot(a, turns, size)));
+      }
+    });
   }
 
   private async applyAndSerialize(annots: readonly Annot[]): Promise<Uint8Array> {
@@ -236,7 +264,7 @@ export class AnnotatedPdf {
     for (const a of annots) {
       if (!this.entries.has(a.id)) this.restore(a.id);
       const json = JSON.stringify(a);
-      if (this.applied.get(a.id) === json) continue;
+      if (sameAnnotation(this.applied.get(a.id), json)) continue;
       if (this.entries.has(a.id)) this.update(a);
       else this.create(a);
       this.applied.set(a.id, json);
@@ -518,6 +546,13 @@ export function hasIntactSignature(doc: PDFDocument, bytes: Uint8Array): boolean
     if (value instanceof PDFDict && fits(value)) return true;
   }
   return false;
+}
+
+/** Equal, apart from the last digits that turning a page there and back can change. */
+function sameAnnotation(a: string | undefined, b: string): boolean {
+  if (a === undefined || a === b) return a === b;
+  const rounded = (json: string) => JSON.stringify(JSON.parse(json), (_, v: unknown) => (typeof v === "number" ? Math.round(v * 1e6) / 1e6 : v));
+  return rounded(a) === rounded(b);
 }
 
 // ---- reading ----------------------------------------------------------------------------------------

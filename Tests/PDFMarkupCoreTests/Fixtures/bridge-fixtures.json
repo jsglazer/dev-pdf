@@ -11,6 +11,8 @@
     { "type": "find", "action": "open" },
     { "type": "find", "action": "next" },
     { "type": "find", "action": "previous" },
+    { "type": "rotate", "direction": "right" },
+    { "type": "rotate", "direction": "left" },
     { "type": "pdfSaveResult", "requestId": "pdf-1", "ok": true, "error": null },
     { "type": "pdfSaveResult", "requestId": "pdf-2", "ok": false, "error": "The PDF changed on disk" },
     { "type": "markupAccess", "needsGrant": true, "startInMarkup": false },
@@ -39,6 +41,7 @@
     { "type": "pdfSaveResult", "requestId": "pdf-1", "ok": true },
     { "type": "markupAccess", "needsGrant": "yes", "startInMarkup": false },
     { "type": "find", "action": "replace" },
+    { "type": "rotate", "direction": "up" },
     { "type": "find" },
     { "type": "nope" },
     { "notype": true }

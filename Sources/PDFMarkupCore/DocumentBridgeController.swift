@@ -335,6 +335,12 @@ public final class DocumentBridgeController {
         guard webIsReady, !isClosed else { return }
         transport.send(.find(action: action))
     }
+
+    /// Rotate (Update014): View ▸ Rotate Page Right / Left, forwarded to the web core, which knows the page showing.
+    public func requestRotate(_ direction: RotateDirection) {
+        guard webIsReady, !isClosed else { return }
+        transport.send(.rotate(direction: direction))
+    }
 }
 
 /// Lets exactly one of several racing tasks resume a continuation.

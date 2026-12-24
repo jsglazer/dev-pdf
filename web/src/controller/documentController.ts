@@ -8,6 +8,7 @@ import {
   INK_WIDTHS,
   inkBounds,
   isTextMarkup,
+  turnAnnot,
   NOTE_SIZE,
   PALETTE,
   boundsOfQuads,
@@ -23,12 +24,13 @@ import {
 } from "../annotations/model";
 import type { AnnotatedPdf } from "../annotations/pdfAnnotations";
 import { addBookmark, removeOutlineItem, updateOutlineItem, type OutlineItem } from "../annotations/outline";
-import { BRIDGE_PROTOCOL_VERSION, type FindAction, type NativeToWebMessage, type Platform, type StorageMode } from "../bridge/protocol";
+import { BRIDGE_PROTOCOL_VERSION, type FindAction, type NativeToWebMessage, type Platform, type RotateDirection, type StorageMode } from "../bridge/protocol";
 import type { BridgeTransport } from "../bridge/transport";
 import { bytesToBase64, flattenPdf, markedFileName, type RasterizePage } from "../export/flatten";
-import type { Point, Size } from "../geometry/coords";
+import { normalizeRotation, turnsBetween, turnSize, type PageRotation, type Point, type Size } from "../geometry/coords";
 import type { OpenPdf, PdfDocumentSource } from "../pdf/pdfSource";
-import { parseSidecar, type SidecarElement, type SidecarPdfInfo } from "../sidecar/schema";
+import { turnElements } from "../sidecar/turnElements";
+import { parseSidecar, type SidecarElement, type SidecarPdfInfo, type SidecarV1 } from "../sidecar/schema";
 import { SceneStore, type FlushTrigger, type Scheduler } from "../sidecar/sceneStore";
 
 /** Kinds of source-backed elements the dialogs create: LaTeX equations and Markdown notes. */
@@ -147,6 +149,12 @@ export interface ControllerState {
   outlineEditable: boolean;
   /** Find (Update006): the latest Edit ▸ Find request from the native menu; `nonce` tells repeats apart. */
   findRequest: { action: FindAction; nonce: number } | null;
+  /** Rotate (Update014): the latest request from the native menu; the page showing is the one that turns. */
+  rotateRequest: { direction: RotateDirection; nonce: number } | null;
+  /** The page turned last, by a rotate command or its undo: the scroller keeps it in view. */
+  turned: { page: number; nonce: number } | null;
+  /** Something the user asked for could not be done; shown in a banner until dismissed. */
+  notice: string | null;
 }
 
 export interface ControllerDeps {
@@ -183,6 +191,9 @@ const INITIAL: ControllerState = {
   outline: [],
   outlineEditable: false,
   findRequest: null,
+  rotateRequest: null,
+  turned: null,
+  notice: null,
 };
 
 /**
@@ -208,6 +219,8 @@ export class DocumentController {
   private startInMarkupWhenReady = false;
   /** The ink annotation consecutive strokes join (same page, colour and width) until the tool changes. */
   private inkGroup: string | null = null;
+  /** The page rotations now on screen, which the markup's coordinates belong to (Update014). */
+  private rotations: readonly PageRotation[] = [];
 
   constructor(private readonly deps: ControllerDeps) {}
 
@@ -415,8 +428,68 @@ export class DocumentController {
   private syncAnnot(): void {
     const s = this.annotStore;
     if (!s) return;
+    if (s.rotations !== this.rotations) this.showRotations(s.rotations);
     const selectedId = this.state.annot.selectedId && s.get(this.state.annot.selectedId) ? this.state.annot.selectedId : null;
     this.patchAnnot({ revision: s.revision, canUndo: s.canUndo, canRedo: s.canRedo, selectedId });
+  }
+
+  // ---- page rotation (Update014) --------------------------------------------------------------------
+
+  /** Turns `page` a quarter turn, as Preview does: written into the PDF, one undo step. Its annotations and markup turn with it. */
+  rotatePage(page: number, direction: RotateDirection): void {
+    const store = this.annotStore;
+    const size = this.state.pageSizes[page - 1];
+    const from = this.rotations[page - 1];
+    if (this.state.phase !== "ready" || this.state.annot.textEdit) return;
+    if (!store || !size || from === undefined || !this.state.annot.available) {
+      this.set({ notice: `This page can't be rotated. ${this.state.annot.unavailableReason ?? "The PDF can't be changed."}` });
+      return;
+    }
+    if (this.state.markupNeedsGrant) {
+      this.set({ notice: "DevPDF can't tell whether this PDF has drawings that must turn with the page. Choose Markup and allow its folder, then rotate." });
+      return;
+    }
+    if (this.state.readOnly && this.elements(page).length > 0) {
+      this.set({ notice: "This page has markup from a newer version of the app, which can't be turned with the page." });
+      return;
+    }
+    this.inkGroup = null;
+    const to = normalizeRotation(from + (direction === "right" ? 90 : -90));
+    const turns = turnsBetween(from, to);
+    store.rotate(page, to, (a) => turnAnnot(a, turns, size));
+  }
+
+  dismissNotice = (): void => this.set({ notice: null });
+
+  /** Brings the page view and the markup in line with `next`, after a rotate command or its undo / redo. */
+  private showRotations(next: readonly PageRotation[]): void {
+    const previous = this.rotations;
+    this.rotations = next;
+    const sizes = [...this.state.pageSizes];
+    let turned = this.state.turned;
+    next.forEach((rotation, i) => {
+      const size = sizes[i];
+      const turns = turnsBetween(previous[i] ?? 0, rotation);
+      if (!size || turns === 0) return;
+      this.source?.setPageRotation?.(i + 1, rotation);
+      this.store?.turnPage(i + 1, turns, size, rotation);
+      sizes[i] = turnSize(size, turns);
+      turned = { page: i + 1, nonce: (turned?.nonce ?? 0) + 1 };
+    });
+    this.set({ pageSizes: sizes, turned, sceneEpoch: this.state.sceneEpoch + 1 });
+  }
+
+  /** Markup whose page was turned since it was saved (in another app, or a save that did not finish) is turned to match the page. */
+  private matchRotations(sidecar: SidecarV1, sizes: readonly Size[]): void {
+    const saved = sidecar.rotations ?? new Map<number, PageRotation>();
+    this.rotations.forEach((rotation, i) => {
+      const page = i + 1;
+      const elements = sidecar.pages.get(page);
+      const turns = turnsBetween(saved.get(page) ?? rotation, rotation);
+      // The size before the turn: a quarter turn swaps the sides either way.
+      if (elements && turns !== 0) sidecar.pages.set(page, turnElements(elements, turns, turnSize(sizes[i]!, turns)));
+    });
+    sidecar.rotations = new Map(this.rotations.map((r, i) => [i + 1, r]));
   }
 
   setAnnotTool = (tool: AnnotTool): void => {
@@ -657,6 +730,9 @@ export class DocumentController {
       case "find":
         this.set({ findRequest: { action: message.action, nonce: (this.state.findRequest?.nonce ?? 0) + 1 } });
         return;
+      case "rotate":
+        this.set({ rotateRequest: { direction: message.direction, nonce: (this.state.rotateRequest?.nonce ?? 0) + 1 } });
+        return;
       case "markupAccess":
         this.set({ markupNeedsGrant: message.needsGrant });
         if (message.startInMarkup) {
@@ -713,8 +789,9 @@ export class DocumentController {
         this.annotated = null;
       }
       if (this.annotated) {
-        this.annotStore = new AnnotationStore(this.annotated.initial, this.persistPdf, this.deps.scheduler, () => this.syncAnnot());
+        this.annotStore = new AnnotationStore(this.annotated.initial, this.persistPdf, this.deps.scheduler, () => this.syncAnnot(), this.annotated.rotations);
       }
+      this.rotations = this.annotStore?.rotations ?? source.pageRotations ?? [];
       let outline: readonly OutlineItem[] = this.annotated?.outline?.initial ?? [];
       const signed = this.annotated?.signed ?? false;
       if (signed) annotReason = SIGNED_REASON;
@@ -724,6 +801,7 @@ export class DocumentController {
       this.pdfInfo = pdf;
       const parsed = parseSidecar(m.sidecarJSON, pdf);
       for (const w of parsed.warnings) this.log("warn", w);
+      this.matchRotations(parsed.sidecar, source.pageSizes);
       const store = new SceneStore(parsed.sidecar, pdf, this.persist, this.deps.scheduler, parsed.readOnly);
       store.onDirtyChange((dirty) => this.deps.transport.send({ type: "dirtyChanged", dirty }));
       this.store = store;
@@ -750,6 +828,7 @@ export class DocumentController {
     if (!this.store || !this.pdfInfo) return;
     const parsed = parseSidecar(text, this.pdfInfo);
     for (const w of parsed.warnings) this.log("warn", w);
+    this.matchRotations(parsed.sidecar, this.state.pageSizes);
     this.store.replaceAll(parsed.sidecar, parsed.readOnly);
     this.set({ readOnly: parsed.readOnly, sceneEpoch: this.state.sceneEpoch + 1 });
   }
@@ -763,9 +842,9 @@ export class DocumentController {
   };
 
   /** Serializes the annotations into the PDF and asks the shell to write it over the original file. */
-  private readonly persistPdf = async (annots: readonly Annot[]): Promise<boolean> => {
+  private readonly persistPdf = async (annots: readonly Annot[], _trigger: FlushTrigger, rotations: readonly PageRotation[]): Promise<boolean> => {
     if (!this.annotated) return false;
-    const bytes = await this.annotated.save(annots, this.state.outlineEditable ? this.state.outline : undefined);
+    const bytes = await this.annotated.save(annots, this.state.outlineEditable ? this.state.outline : undefined, rotations);
     const requestId = `pdf-${this.nextRequest++}`;
     return new Promise<boolean>((resolve) => {
       this.pendingPdfSaves.set(requestId, resolve);
@@ -826,7 +905,7 @@ export class DocumentController {
     if (!source || !store) throw new Error("no document is open");
     await this.flush("manual");
     // With native annotations the display copy has them stripped: flatten the real file instead.
-    const original = this.annotated && this.annotStore ? await this.annotated.save(this.annotStore.all, this.state.outlineEditable ? this.state.outline : undefined) : await source.getData();
+    const original = this.annotated && this.annotStore ? await this.annotated.save(this.annotStore.all, this.state.outlineEditable ? this.state.outline : undefined, this.annotStore.rotations) : await source.getData();
     const pages = new Map<number, readonly SidecarElement[]>();
     for (let p = 1; p <= this.state.pageSizes.length; p++) {
       const els = store.elements(p);

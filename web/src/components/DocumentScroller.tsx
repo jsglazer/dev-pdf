@@ -40,6 +40,8 @@ interface Props {
   zoomCommand: { kind: ZoomKind; nonce: number } | null;
   /** `y`: points from the top of the page to bring into view (an annotation in the sidebar). `end`: scroll to the very end of the document (End / ⌘↓). */
   navigateTo: { page: number; y?: number; end?: boolean; nonce: number } | null;
+  /** The page turned last (Update014). */
+  turned: { page: number; nonce: number } | null;
   /** ↑ (-1) / ↓ (1), Update011: scroll, or jump a page in Fit Page. */
   arrowCommand?: { direction: 1 | -1; nonce: number } | null;
   onCurrentPageChange: (page: number) => void;
@@ -71,8 +73,8 @@ export function DocumentScroller(props: Props) {
   zoomRef.current ??= new ZoomController(1);
   const zoom = zoomRef.current;
 
-  const maxPageWidth = useMemo(() => source.pageSizes.reduce((m, s) => Math.max(m, s.width), 0), [source]);
-  const layout = useMemo(() => computeLayout(source.pageSizes, scale), [source, scale]);
+  const maxPageWidth = useMemo(() => source.pageSizes.reduce((m, s) => Math.max(m, s.width), 0), [source.pageSizes]);
+  const layout = useMemo(() => computeLayout(source.pageSizes, scale), [source.pageSizes, scale]);
   const range = renderWindow(layout, { scrollTop, height: viewport.height });
 
   // Viewport size.
@@ -192,6 +194,14 @@ export function DocumentScroller(props: Props) {
       commitZoom(zoom.scale * (kind === "in" ? 1.25 : 0.8), { x: vp.width / 2, y: vp.height / 2 });
     }
   }, [props.zoomCommand?.nonce]);
+
+  // A page was turned (Update014): it stays in view, and whole in Fit Page.
+  useLayoutEffect(() => {
+    if (!props.turned) return;
+    const { page } = props.turned;
+    const next = fitPageMode.current ? zoom.zoomTo(fitPageScaleFor(page), { x: 0, y: 0 }, { left: 0, top: 0 }).scale : scale;
+    applyZoom(next, { left: scrollerRef.current?.scrollLeft ?? 0, top: scrollTopForPage(computeLayout(source.pageSizes, next), page) });
+  }, [props.turned?.nonce]);
 
   // Page navigation.
   useEffect(() => {

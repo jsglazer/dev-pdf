@@ -189,6 +189,8 @@ struct DocumentCommandTarget {
     let printDocument: @MainActor () -> Void
     /// Find (Update006): open the web core's find bar, or step to the next / previous match.
     let find: @MainActor (FindAction) -> Void
+    /// Rotate (Update014): turn the page showing.
+    let rotate: @MainActor (RotateDirection) -> Void
 }
 
 struct DocumentCommandTargetKey: FocusedValueKey {
@@ -223,6 +225,15 @@ struct DocumentCommands: Commands {
             Button("Show PDF Backups") { PDFBackupsFolder.show() }
         }
         #endif
+        CommandGroup(before: .toolbar) {
+            Button("Rotate Page Right") { target?.rotate(.right) }
+                .keyboardShortcut("r", modifiers: .command)
+                .disabled(target == nil)
+            Button("Rotate Page Left") { target?.rotate(.left) }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(target == nil)
+            Divider()
+        }
         CommandGroup(replacing: .textEditing) {
             Button("Find…") { target?.find(.open) }
                 .keyboardShortcut("f", modifiers: .command)

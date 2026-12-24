@@ -11,7 +11,8 @@ public enum BridgeProtocol {
     /// prompt waits until Markup is chosen.
     /// v4 (Update005): `requestPrint` / `printReady` / `printFailed` — printing the marked-up document.
     /// v5 (Update006): `find` — Edit ▸ Find… / Find Next / Find Previous open and step the web core's find bar.
-    public static let version = 5
+    /// v6 (Update014): `rotate` — View ▸ Rotate Page Right / Left turn the page showing.
+    public static let version = 6
     /// Name of the WKScriptMessageHandler the web core posts to.
     public static let handlerName = "pdfMarkupBridge"
     /// JavaScript entry point the native side calls with one JSON string argument.
@@ -41,6 +42,12 @@ public enum WebMode: String, Codable, Sendable {
     case reading
     case markup
     case annotate
+}
+
+/// View ▸ Rotate Page (Update014): a quarter turn clockwise or counterclockwise.
+public enum RotateDirection: String, Codable, Sendable {
+    case right
+    case left
 }
 
 /// Edit ▸ Find (Update006): what the `find` message asks the web core's find bar to do.
@@ -78,6 +85,8 @@ public enum NativeToWebMessage: Equatable, Sendable {
     case enterMarkup
     /// Find (Update006): open the find bar or step to the next / previous match.
     case find(action: FindAction)
+    /// Rotate (Update014): turn the page showing; the web core saves it into the PDF.
+    case rotate(direction: RotateDirection)
 }
 
 // MARK: - Web → Native
@@ -108,7 +117,7 @@ private enum TypeKey: String, CodingKey { case type }
 extension NativeToWebMessage: Codable {
     private enum K: String, CodingKey {
         case type, pdfURL, fileName, sha256, sidecarJSON, platform, storageMode, requestId, ok, error, reason
-        case needsGrant, startInMarkup, action
+        case needsGrant, startInMarkup, action, direction
     }
 
     public init(from decoder: Decoder) throws {
@@ -154,6 +163,8 @@ extension NativeToWebMessage: Codable {
             self = .enterMarkup
         case "find":
             self = try .find(action: c.decode(FindAction.self, forKey: .action))
+        case "rotate":
+            self = try .rotate(direction: c.decode(RotateDirection.self, forKey: .direction))
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown message type \(type)")
         }
@@ -201,6 +212,9 @@ extension NativeToWebMessage: Codable {
         case let .find(action):
             try c.encode("find", forKey: .type)
             try c.encode(action, forKey: .action)
+        case let .rotate(direction):
+            try c.encode("rotate", forKey: .type)
+            try c.encode(direction, forKey: .direction)
         }
     }
 }

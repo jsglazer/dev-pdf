@@ -6,6 +6,8 @@ import {
   type SidecarPdfInfo,
   type SidecarV1,
 } from "./schema";
+import { turnElements } from "./turnElements";
+import type { PageRotation, QuarterTurns, Size } from "../geometry/coords";
 
 /** Injected timer so the store has no hidden dependence on wall-clock time (fake in tests). */
 export interface Scheduler {
@@ -92,6 +94,19 @@ export class SceneStore {
     this.markDirty(page);
     this.scheduleSave();
     return true;
+  }
+
+  /** The page was turned clockwise (Update014; `size` before the turn): its markup turns with it and is saved with the new rotation. */
+  turnPage(page: number, turns: QuarterTurns, size: Size, rotation: PageRotation): void {
+    (this.sidecar.rotations ??= new Map()).set(page, rotation);
+    const elements = this.sidecar.pages.get(page);
+    if (this.readOnlyFlag || turns === 0 || !elements) return;
+    const turned = turnElements(elements, turns, size);
+    this.sidecar.pages.set(page, turned);
+    this.fingerprints.set(page, fingerprint(turned));
+    this.revisions.set(page, this.revision(page) + 1);
+    this.markDirty(page);
+    this.scheduleSave();
   }
 
   /** Replaces the whole scene (foreground reload when there are no dirty pages — D8). */

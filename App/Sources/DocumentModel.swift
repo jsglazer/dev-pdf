@@ -38,6 +38,8 @@ final class DocumentModel {
     @ObservationIgnored private let navigationDelegate = LocalOnlyNavigationDelegate()
     @ObservationIgnored private var reloadBudget = ReloadBudget()
     @ObservationIgnored private var isClosed = false
+    /// This document should get the keyboard as soon as its web view is in a window.
+    @ObservationIgnored private var wantsFocus = false
     @ObservationIgnored private(set) var controller: DocumentBridgeController?
     @ObservationIgnored private(set) var webView: WKWebView?
     /// The DevStyle profile showing (set by the screen before `load()` and whenever it changes).
@@ -87,6 +89,10 @@ final class DocumentModel {
                 schemeHandler: schemeHandler, transport: transport, navigationDelegate: navigationDelegate, profileCSS: profileCSS,
                 onFocus: { [weak self] in self?.onFocus?() }
             )
+            webView.onEnterWindow = { [weak self] in
+                guard let self, wantsFocus else { return }
+                focusWebView()
+            }
             AppLog.document.info("PDF read and hashed (\(loaded.data.count, privacy: .public) bytes)")
             let pdfURLForWeb = schemeHandler.register(pdf: loaded.data)
             let controller = DocumentBridgeController(
@@ -206,9 +212,19 @@ final class DocumentModel {
         controller?.requestFind(action)
     }
 
-    /// Gives this document's web view the keyboard focus (a tab was chosen in the tab bar, Update007).
+    /// View ▸ Rotate Page Right / Left (Update014): the web core turns the page showing and saves the PDF.
+    func requestRotate(_ direction: RotateDirection) {
+        guard phase == .ready else { return }
+        controller?.requestRotate(direction)
+    }
+
+    /// Gives this document's web view the keyboard focus (a tab was chosen in the tab bar, Update007). A document still opening takes it once its page is in the window, so the arrow keys work without a click first (Update014).
     func focusWebView() {
-        guard let webView, webView.window != nil else { return }
+        guard let webView, webView.window != nil else {
+            wantsFocus = true
+            return
+        }
+        wantsFocus = false
         #if os(macOS)
         if webView.window?.firstResponder !== webView { webView.window?.makeFirstResponder(webView) }
         #else

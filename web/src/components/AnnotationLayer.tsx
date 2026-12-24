@@ -9,7 +9,7 @@ import {
   hitTest,
   isTextMarkup,
   lineStrip,
-  mergeLineRects,
+  lineQuads,
   quadFromRect,
   wrapText,
   type Annot,
@@ -17,7 +17,7 @@ import {
   type Quad,
 } from "../annotations/model";
 import type { AnnotState, AnnotTextEdit, DocumentController, Mode } from "../controller/documentController";
-import { caretInPage, selectWordAt, startTextSelectionDrag } from "./textSelection";
+import { caretInPage, selectWordAt, startTextSelectionDrag, textDirection } from "./textSelection";
 import { CANCEL_ANNOT_DRAG_EVENT } from "./inputRouting";
 import type { Point, Rect, Size } from "../geometry/coords";
 import type { PdfDocumentSource } from "../pdf/pdfSource";
@@ -75,7 +75,7 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
       cancel?.();
       container.replaceChildren();
     };
-  }, [source, page]);
+  }, [source, page, source.pageRotations?.[page - 1]]);
 
   // A second finger landed (iPad, no Pencil): drop the drag in progress; the fingers scroll / pinch.
   useEffect(() => {
@@ -115,7 +115,7 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
       width: r.width / zoom,
       height: r.height / zoom,
     }));
-    return mergeLineRects(rects).map(quadFromRect);
+    return lineQuads(rects, textDirection(sel.startContainer));
   };
 
   const rectQuad = (a: Point, b: Point): Quad[] => {

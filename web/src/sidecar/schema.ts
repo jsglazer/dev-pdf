@@ -1,6 +1,8 @@
 /**
  * Sidecar schema v1 (D6):
  *   { schemaVersion: 1, pdf: { fileName, pageCount, sha256 }, pages: { "1": { elements: [...] } } }
+ * - A page may carry `rotation` (Update014): the page rotation its coordinates were saved at. When the PDF
+ *   now says otherwise (turned in another app, or only one of the two files was saved), the markup is turned to match.
  * - 1-based string page keys; empty pages omitted.
  * - Coordinates are PDF points at scale 1.0, top-left origin of the page as displayed.
  * - isDeleted elements are stripped on save; version and versionNonce are kept on every element.
@@ -9,6 +11,7 @@
  */
 
 import { isRichElement } from "../equations/equationData";
+import { normalizeRotation, type PageRotation } from "../geometry/coords";
 
 export const SIDECAR_SCHEMA_VERSION = 1;
 
@@ -39,6 +42,8 @@ export interface SidecarV1 {
   pdf: SidecarPdfInfo;
   /** Keyed by 1-based page number. */
   pages: Map<number, SidecarElement[]>;
+  /** The page rotation each page's coordinates belong to; a page saved before Update014 has none. */
+  rotations?: Map<number, PageRotation>;
 }
 
 export type ParseStatus = "ok" | "empty" | "recovered";
@@ -85,6 +90,7 @@ export function parseSidecar(text: string | null, pdf: SidecarPdfInfo): ParseRes
   }
 
   const pages = new Map<number, SidecarElement[]>();
+  const rotations = new Map<number, PageRotation>();
   for (const [key, entry] of Object.entries(raw.pages)) {
     const page = parsePageKey(key);
     if (page === null) {
@@ -102,9 +108,10 @@ export function parseSidecar(text: string | null, pdf: SidecarPdfInfo): ParseRes
       else elements.push({ ...(el as SidecarElement) });
     });
     if (elements.length > 0) pages.set(page, elements);
+    if (typeof entry.rotation === "number" && Number.isFinite(entry.rotation)) rotations.set(page, normalizeRotation(entry.rotation));
   }
 
-  const sidecar: SidecarV1 = { schemaVersion: version, pdf: { ...pdf }, pages };
+  const sidecar: SidecarV1 = { schemaVersion: version, pdf: { ...pdf }, pages, rotations };
   return { status: warnings.length > 0 && !readOnly ? "recovered" : "ok", sidecar, readOnly, warnings };
 }
 
@@ -145,11 +152,12 @@ export function sanitizeElements(elements: readonly unknown[]): SidecarElement[]
  * 2-space indentation, trailing newline.
  */
 export function serializeSidecar(sidecar: SidecarV1): string {
-  const pages: Record<string, { elements: SidecarElement[] }> = {};
+  const pages: Record<string, { rotation?: PageRotation; elements: SidecarElement[] }> = {};
   const keys = [...sidecar.pages.keys()].sort((a, b) => a - b);
   for (const page of keys) {
     const elements = sanitizeElements(sidecar.pages.get(page) ?? []);
-    if (elements.length > 0) pages[String(page)] = { elements };
+    const rotation = sidecar.rotations?.get(page);
+    if (elements.length > 0) pages[String(page)] = rotation === undefined ? { elements } : { rotation, elements };
   }
   const doc = {
     schemaVersion: SIDECAR_SCHEMA_VERSION,

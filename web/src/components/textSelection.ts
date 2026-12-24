@@ -1,5 +1,5 @@
-import { mergeLineRects, quadFromRect, type Quad } from "../annotations/model";
-import type { Rect } from "../geometry/coords";
+import { lineQuads, type Quad } from "../annotations/model";
+import type { QuarterTurns, Rect } from "../geometry/coords";
 
 /**
  * PDF text selection (Update003 follow-up): every page has an invisible PDF.js text layer, and these
@@ -95,6 +95,14 @@ export function nearestCaret(text: HTMLElement, clientX: number, clientY: number
   return range;
 }
 
+/** Which way the text layer's run holding `node` reads as displayed (Update014): the page's rotation plus the run's own angle. */
+export function textDirection(node: Node): QuarterTurns {
+  const el = node instanceof HTMLElement ? node : node.parentElement;
+  const page = Number(el?.closest<HTMLElement>(".textLayer")?.dataset.mainRotation) || 0;
+  const run = parseFloat(el?.closest("span")?.style.getPropertyValue("--rotate") ?? "") || 0;
+  return ((((Math.round((page + run) / 90) % 4) + 4) % 4) as QuarterTurns);
+}
+
 /** Quads (one per line, displayed page points) covering `range` within one page. */
 export function quadsForRangeOnPage(range: Range, page: HTMLElement, pageWidthPt: number): Quad[] {
   const text = textLayerOf(page);
@@ -111,7 +119,7 @@ export function quadsForRangeOnPage(range: Range, page: HTMLElement, pageWidthPt
     width: r.width / zoom,
     height: r.height / zoom,
   }));
-  return mergeLineRects(rects).map(quadFromRect);
+  return lineQuads(rects, textDirection(clip.startContainer));
 }
 
 /** The text selection, split by page, as quads ready for a highlight / underline. */

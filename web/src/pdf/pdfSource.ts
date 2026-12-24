@@ -1,10 +1,12 @@
-import type { Rect, Size } from "../geometry/coords";
+import type { PageRotation, QuarterTurns, Rect, Size } from "../geometry/coords";
 import type { OutlineItem } from "../annotations/outline";
 
 /** One run of page text, its box in displayed page points (top-left origin). */
 export interface TextRun {
   str: string;
   rect: Rect;
+  /** Which way the run reads as displayed, in clockwise quarter turns from left-to-right (1: downwards); absent for 0. */
+  dir?: QuarterTurns;
   /** The run ends a line (PDF.js `hasEOL`): find (Update006) reads it as a space. */
   eol?: boolean;
 }
@@ -33,6 +35,10 @@ export interface PdfPageHandle {
 export interface PdfDocumentSource {
   /** Displayed size (rotation applied) of each page, in PDF points; index i = page i+1. */
   readonly pageSizes: readonly Size[];
+  /** The rotation each page is shown at, index i = page i+1. Optional for fakes. */
+  readonly pageRotations?: readonly PageRotation[];
+  /** Shows a page at another rotation (Update014); `pageSizes` and `pageRotations` become new arrays. Optional for fakes. */
+  setPageRotation?(pageNumber: number, rotation: PageRotation): void;
   /** The printed (nominal) page numbers from the PDF's page labels (Update009), index i = page i+1; absent when the PDF has none. */
   readonly pageLabels?: readonly string[] | null;
   getPage(pageNumber: number): Promise<PdfPageHandle>;

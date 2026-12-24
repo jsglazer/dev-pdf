@@ -1,4 +1,4 @@
-import type { Point, Rect } from "../geometry/coords";
+import { turnBack, turnPoint, turnRect, turnSize, type Point, type QuarterTurns, type Rect, type Size } from "../geometry/coords";
 
 /**
  * Native PDF annotations (Update002). Unlike Excalidraw markup, these live inside the PDF file itself as
@@ -124,6 +124,16 @@ export function mergeLineRects(rects: readonly Rect[]): Rect[] {
     Object.assign(line, { x: x1, y: y1, width: x2 - x1, height: y2 - y1 });
   }
   return lines;
+}
+
+/** One quad per line of the text boxes `rects`, for text that reads in direction `dir` (Update014): its corners follow the text, so an underline runs under the letters. */
+export function lineQuads(rects: readonly Rect[], dir: QuarterTurns): Quad[] {
+  const none = { width: 0, height: 0 };
+  return mergeLineRects(rects.map((r) => turnRect(r, turnBack(dir)))).map((r) => {
+    const q = quadFromRect(r);
+    const turn = (p: Point) => turnPoint(p, dir, none);
+    return [turn(q[0]), turn(q[1]), turn(q[2]), turn(q[3])];
+  });
 }
 
 const sub = (a: Point, b: Point): Point => ({ x: a.x - b.x, y: a.y - b.y });
@@ -292,4 +302,25 @@ export function clampFreeTextWidth(x: number, width: number, pageWidth: number):
 /** Width for a new text box at `x` on a page `pageWidth` points wide. */
 export function newFreeTextWidth(x: number, pageWidth: number): number {
   return Math.max(FREETEXT_MIN_WIDTH * 2, Math.min(FREETEXT_DEFAULT_WIDTH, pageWidth - x - 12));
+}
+
+/**
+ * The annotation after its page (`size` before the turn) is turned clockwise (Update014). Marks and ink turn with the page. Notes and text boxes keep their size and stay upright, centred on the same spot and kept on the page.
+ */
+export function turnAnnot(a: Annot, turns: QuarterTurns, size: Size): Annot {
+  if (turns === 0) return a;
+  const turn = (p: Point) => turnPoint(p, turns, size);
+  const { x, y, width, height } = a.rect;
+  if (a.kind === "note" || a.kind === "freetext") {
+    const c = turn({ x: x + width / 2, y: y + height / 2 });
+    const page = turnSize(size, turns);
+    const keep = (v: number, room: number) => Math.max(0, Math.min(v, room));
+    return { ...a, rect: { x: keep(c.x - width / 2, page.width - width), y: keep(c.y - height / 2, page.height - height), width, height } };
+  }
+  return {
+    ...a,
+    rect: boundsOfPoints([turn({ x, y }), turn({ x: x + width, y: y + height })]),
+    ...(a.quads ? { quads: a.quads.map((q): Quad => [turn(q[0]), turn(q[1]), turn(q[2]), turn(q[3])]) } : {}),
+    ...(a.paths ? { paths: a.paths.map((path) => path.map(turn)) } : {}),
+  };
 }

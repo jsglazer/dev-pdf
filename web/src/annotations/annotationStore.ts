@@ -1,4 +1,5 @@
 import type { FlushTrigger, Scheduler } from "../sidecar/sceneStore";
+import type { PageRotation } from "../geometry/coords";
 import type { Annot } from "./model";
 
 /** Annotation edits are written into the PDF this long after the last change (a full-file rewrite). */
@@ -6,7 +7,13 @@ export const ANNOT_SAVE_DEBOUNCE_MS = 1000;
 const UNDO_LIMIT = 100;
 
 /** Serializes `annots` into the PDF and hands the bytes to the shell. Resolves true when written. */
-export type PersistPdf = (annots: readonly Annot[], trigger: FlushTrigger) => Promise<boolean>;
+export type PersistPdf = (annots: readonly Annot[], trigger: FlushTrigger, rotations: readonly PageRotation[]) => Promise<boolean>;
+
+/** One undo step: the annotations and every page's rotation (Update014), whose coordinates belong together. */
+interface Snapshot {
+  list: readonly Annot[];
+  rotations: readonly PageRotation[];
+}
 
 /**
  * The native annotations of one open document: an immutable list (paint order), undo/redo, and the
@@ -15,8 +22,8 @@ export type PersistPdf = (annots: readonly Annot[], trigger: FlushTrigger) => Pr
  */
 export class AnnotationStore {
   private list: readonly Annot[];
-  private readonly undoStack: (readonly Annot[])[] = [];
-  private readonly redoStack: (readonly Annot[])[] = [];
+  private readonly undoStack: Snapshot[] = [];
+  private readonly redoStack: Snapshot[] = [];
   private revisionValue = 0;
   private savedRevision = 0;
   private timer: unknown = null;
@@ -28,12 +35,18 @@ export class AnnotationStore {
     private readonly persist: PersistPdf,
     private readonly scheduler: Scheduler,
     private readonly onChange: () => void,
+    private rotationList: readonly PageRotation[] = [],
   ) {
     this.list = initial;
   }
 
   get all(): readonly Annot[] {
     return this.list;
+  }
+
+  /** Every page's rotation, index i = page i+1. */
+  get rotations(): readonly PageRotation[] {
+    return this.rotationList;
   }
 
   forPage(page: number): Annot[] {
@@ -75,6 +88,14 @@ export class AnnotationStore {
     this.commit(this.list.map((a) => (a.id === id ? { ...a, ...patch } : a)));
   }
 
+  /** Turns a page to `rotation`, moving its annotations with `turn`: one undo step, saved into the PDF. */
+  rotate(page: number, rotation: PageRotation, turn: (a: Annot) => Annot): void {
+    this.commit(
+      this.list.map((a) => (a.page === page ? turn(a) : a)),
+      this.rotationList.map((r, i) => (i === page - 1 ? rotation : r)),
+    );
+  }
+
   /**
    * Something else saved with the annotations changed (the outline / bookmarks, Update004): schedule the
    * PDF write without touching the annotations or their undo history.
@@ -97,8 +118,8 @@ export class AnnotationStore {
   undo(): boolean {
     const prev = this.undoStack.pop();
     if (!prev) return false;
-    this.redoStack.push(this.list);
-    this.list = prev;
+    this.redoStack.push(this.snapshot());
+    this.show(prev);
     this.touch();
     return true;
   }
@@ -106,8 +127,8 @@ export class AnnotationStore {
   redo(): boolean {
     const next = this.redoStack.pop();
     if (!next) return false;
-    this.undoStack.push(this.list);
-    this.list = next;
+    this.undoStack.push(this.snapshot());
+    this.show(next);
     this.touch();
     return true;
   }
@@ -118,7 +139,7 @@ export class AnnotationStore {
     if (this.inFlight) await this.inFlight;
     if (!this.isDirty) return false;
     const rev = this.revisionValue;
-    const run = this.persist(this.list, trigger).catch(() => false);
+    const run = this.persist(this.list, trigger, this.rotationList).catch(() => false);
     this.inFlight = run;
     const ok = await run;
     this.inFlight = null;
@@ -132,11 +153,20 @@ export class AnnotationStore {
     this.cancelTimer();
   }
 
-  private commit(next: readonly Annot[]): void {
-    this.undoStack.push(this.list);
+  private snapshot(): Snapshot {
+    return { list: this.list, rotations: this.rotationList };
+  }
+
+  private show(s: Snapshot): void {
+    this.list = s.list;
+    this.rotationList = s.rotations;
+  }
+
+  private commit(list: readonly Annot[], rotations = this.rotationList): void {
+    this.undoStack.push(this.snapshot());
     if (this.undoStack.length > UNDO_LIMIT) this.undoStack.shift();
     this.redoStack.length = 0;
-    this.list = next;
+    this.show({ list, rotations });
     this.touch();
   }
 

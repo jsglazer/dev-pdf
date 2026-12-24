@@ -39,7 +39,7 @@ struct BridgeControllerTests {
     }
 
     @Test func readyOpensTheDocumentWithASchemeURLNotBytes() async throws {
-        try transport.receiveFromWeb(json: #"{"type":"ready","protocolVersion":5}"#)
+        try transport.receiveFromWeb(json: #"{"type":"ready","protocolVersion":6}"#)
         await controller.drainIO()
         #expect(transport.sent == [
             .openDocument(pdfURL: "pdfmarkup://app/__document__/t.pdf", fileName: "deck.pdf", sha256: "s1", sidecarJSON: nil, platform: .ios, storageMode: .sibling),
@@ -182,5 +182,13 @@ struct BridgeControllerTests {
         controller.requestFind(.previous)
         #expect(transport.sent.contains(.find(action: .open)))
         #expect(transport.sent.contains(.find(action: .previous)))
+    }
+
+    @Test func rotateRequestWaitsForReady() throws {
+        controller.requestRotate(.right)
+        #expect(!transport.sent.contains(.rotate(direction: .right)))
+        transport.receiveFromWeb(.ready(protocolVersion: BridgeProtocol.version))
+        controller.requestRotate(.left)
+        #expect(transport.sent.contains(.rotate(direction: .left)))
     }
 }

@@ -1,4 +1,4 @@
-import type { Rect } from "../geometry/coords";
+import { turnBack, turnRect, type Rect } from "../geometry/coords";
 import type { TextRun } from "../pdf/pdfSource";
 
 /**
@@ -98,15 +98,14 @@ function matchRects(index: PageTextIndex, start: number, end: number): Rect[] {
   for (const [r, { first, last }] of spans) {
     const run = index.runs[r]!;
     const len = Math.max(1, run.str.length);
-    const charW = run.rect.width / len;
+    // Cut the box along the line of text as if it read left to right, then turn it to the run's direction.
+    const dir = run.dir ?? 0;
+    const box = turnRect(run.rect, turnBack(dir));
+    const charW = box.width / len;
     // The run box spans baseline to ascent: extend it down a little so descenders sit inside the mark.
-    const pad = run.rect.height * 0.2;
-    rects.push({
-      x: run.rect.x + charW * first,
-      y: run.rect.y - pad * 0.25,
-      width: Math.max(charW * (last + 1 - first), 1),
-      height: run.rect.height + pad * 1.25,
-    });
+    const pad = box.height * 0.2;
+    const part = { x: box.x + charW * first, y: box.y - pad * 0.25, width: Math.max(charW * (last + 1 - first), 1), height: box.height + pad * 1.25 };
+    rects.push(turnRect(part, dir));
   }
   return rects;
 }

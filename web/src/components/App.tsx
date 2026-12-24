@@ -74,11 +74,11 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
         : { kind, source: "", editId: null },
     );
 
-  // Annotate-mode keys: ⌫ deletes the selection, ⌘Z / ⇧⌘Z undo / redo, Enter edits the text. (Esc is handled below for Annotate and Markup.)
+  // Annotate-mode keys: ⌫ deletes the selection, ⌘Z / ⇧⌘Z undo / redo (also in Reading, for a rotated page: Update014), Enter edits the text. (Esc is handled below for Annotate and Markup.)
   const { mode } = state;
   const textEditOpen = state.annot.textEdit !== null;
   useEffect(() => {
-    if (mode !== "annotate" || textEditOpen) return;
+    if ((mode !== "annotate" && mode !== "reading") || textEditOpen) return;
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT")) return;
@@ -87,6 +87,8 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
         e.preventDefault();
         if (e.shiftKey) controller.redoAnnot();
         else controller.undoAnnot();
+      } else if (mode === "reading") {
+        return;
       } else if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
         controller.deleteSelectedAnnot();
@@ -278,6 +280,17 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
     else findPrevious();
   }, [findRequest?.nonce]);
 
+  // View ▸ Rotate Page Right / Left (Update014): ⌘R and ⇧⌘R belong to the app's menu, so a request comes only from there. Text being typed is finished first, since the editor starts afresh on the turned page.
+  const { rotateRequest } = state;
+  useEffect(() => {
+    if (!rotateRequest) return;
+    const turn = () => controller.rotatePage(currentPage, rotateRequest.direction);
+    const field = document.activeElement;
+    if (!(field instanceof HTMLTextAreaElement)) return turn();
+    field.blur();
+    setTimeout(turn, 50);
+  }, [rotateRequest?.nonce]);
+
   const sidebarNavigate = useCallback(
     (page: number, y?: number) => {
       goTo(page, y);
@@ -398,6 +411,14 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
           }}
         />
       )}
+      {state.notice && (
+        <div className="banner">
+          {state.notice}{" "}
+          <button type="button" onClick={controller.dismissNotice}>
+            OK
+          </button>
+        </div>
+      )}
       {state.readOnly && (
         <div className="banner">This markup was saved by a newer version of the app and is read-only here.</div>
       )}
@@ -426,6 +447,7 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
           scheduler={scheduler}
           zoomCommand={zoomCommand}
           navigateTo={navigateTo}
+          turned={state.turned}
           arrowCommand={arrowCommand}
           onCurrentPageChange={setCurrentPage}
           equations={equations}

@@ -33,6 +33,7 @@ interface Props {
  */
 export function PdfPageCanvas({ source, page, sizePt, zoom, devicePixelRatio, highlights = [] }: Props) {
   const ref = useRef<HTMLCanvasElement | null>(null);
+  const rotation = source.pageRotations?.[page - 1];
   const { width, height, renderScale } = canvasRenderSize(sizePt, zoom, devicePixelRatio);
   /** The PDF render finished for the current size (the canvas holds the clean page or a composite). */
   const rendered = useRef(false);
@@ -105,7 +106,7 @@ export function PdfPageCanvas({ source, page, sizePt, zoom, devicePixelRatio, hi
       canvas.width = 0;
       canvas.height = 0;
     };
-  }, [source, page, width, height, renderScale]);
+  }, [source, page, width, height, renderScale, rotation]);
 
   useEffect(() => {
     void composite();

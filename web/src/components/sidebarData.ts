@@ -1,4 +1,5 @@
-import type { Annot, AnnotKind, Quad } from "../annotations/model";
+import { boundsOfPoints, type Annot, type AnnotKind, type Quad } from "../annotations/model";
+import { turnBack, turnRect } from "../geometry/coords";
 import { isEquationElement, isMarkdownElement } from "../equations/equationData";
 import type { TextRun } from "../pdf/pdfSource";
 import type { SidecarElement } from "../sidecar/schema";
@@ -31,15 +32,14 @@ export function snippet(text: string, max = 80): string {
 export function textUnderQuads(runs: readonly TextRun[], quads: readonly Quad[]): string {
   const parts: string[] = [];
   for (const q of quads) {
-    const xs = q.map((p) => p.x);
-    const ys = q.map((p) => p.y);
-    const qx1 = Math.min(...xs);
-    const qx2 = Math.max(...xs);
-    const qy1 = Math.min(...ys);
-    const qy2 = Math.max(...ys);
+    const bounds = boundsOfPoints(q);
     const line: { x: number; s: string }[] = [];
     for (const r of runs) {
-      const { x, y, width, height } = r.rect;
+      // Compared along the run's own reading direction.
+      const back = turnBack(r.dir ?? 0);
+      const { x, y, width, height } = turnRect(r.rect, back);
+      const quad = turnRect(bounds, back);
+      const [qx1, qx2, qy1, qy2] = [quad.x, quad.x + quad.width, quad.y, quad.y + quad.height];
       if (width <= 0 || !r.str) continue;
       const overlapY = Math.min(y + height, qy2) - Math.max(y, qy1);
       if (overlapY < Math.min(height, qy2 - qy1) * 0.5) continue;

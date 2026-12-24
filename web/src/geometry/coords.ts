@@ -93,6 +93,41 @@ export function displayedSize(box: PageBox, rotation: PageRotation): Size {
     : { width: box.width, height: box.height };
 }
 
+/** Clockwise quarter turns that lead from one page rotation to another. */
+export type QuarterTurns = 0 | 1 | 2 | 3;
+
+export function turnsBetween(from: PageRotation, to: PageRotation): QuarterTurns {
+  return (normalizeRotation(to - from) / 90) as QuarterTurns;
+}
+
+/** Where a displayed point lands when its page (`size` before the turn) is turned clockwise (Update014). */
+export function turnPoint(p: Point, turns: QuarterTurns, size: Size): Point {
+  switch (turns) {
+    case 0:
+      return p;
+    case 1:
+      return { x: size.height - p.y, y: p.x };
+    case 2:
+      return { x: size.width - p.x, y: size.height - p.y };
+    case 3:
+      return { x: p.y, y: size.width - p.x };
+  }
+}
+
+export function turnSize(size: Size, turns: QuarterTurns): Size {
+  return turns % 2 === 0 ? size : { width: size.height, height: size.width };
+}
+
+/** The box around a turned box. Without `size` it turns about the origin: enough to compare boxes along a line of turned text. */
+export function turnRect(r: Rect, turns: QuarterTurns, size: Size = { width: 0, height: 0 }): Rect {
+  const a = turnPoint(r, turns, size);
+  const b = turnPoint({ x: r.x + r.width, y: r.y + r.height }, turns, size);
+  return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) };
+}
+
+/** The turns that undo `turns`. */
+export const turnBack = (turns: QuarterTurns): QuarterTurns => ((4 - turns) % 4) as QuarterTurns;
+
 /** Maps a displayed point (top-left origin, rotation applied) to unrotated PDF user space. */
 export function displayedToUserSpace(p: Point, box: PageBox, rotation: PageRotation): Point {
   const { x: bx, y: by, width: W, height: H } = box;

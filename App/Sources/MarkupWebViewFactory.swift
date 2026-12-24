@@ -22,7 +22,7 @@ enum MarkupWebViewFactory {
     static func make(
         schemeHandler: AppSchemeHandler, transport: WebViewBridgeTransport, navigationDelegate: WKNavigationDelegate,
         profileCSS: String = "", onFocus: (@MainActor () -> Void)? = nil
-    ) -> WKWebView {
+    ) -> FocusReportingWebView {
         let config = WKWebViewConfiguration()
         if !profileCSS.isEmpty {
             config.userContentController.addUserScript(DSWebInjector.userScript(css: profileCSS))
@@ -104,8 +104,21 @@ enum MarkupWebViewFactory {
 @MainActor
 final class FocusReportingWebView: WKWebView {
     var onFocus: (@MainActor () -> Void)?
+    /// The view was put into a window (Update014).
+    var onEnterWindow: (@MainActor () -> Void)?
+
+    private func reportWindow() {
+        guard window != nil else { return }
+        // After SwiftUI has finished placing the view, or it takes the focus back.
+        Task { @MainActor [weak self] in self?.onEnterWindow?() }
+    }
 
     #if os(macOS)
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        reportWindow()
+    }
+
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
         if became { onFocus?() }
@@ -128,6 +141,11 @@ final class FocusReportingWebView: WKWebView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        reportWindow()
+    }
 
     @objc private func tapped() { onFocus?() }
     #endif

@@ -1,6 +1,6 @@
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import type { Size } from "../geometry/coords";
+import { normalizeRotation, turnsBetween, turnSize, type PageRotation, type QuarterTurns, type Size } from "../geometry/coords";
 import type { OpenPdf, PdfDocumentSource, PdfPageHandle, TextRun } from "./pdfSource";
 import type { OutlineItem } from "../annotations/outline";
 import { readTextItems } from "./textStream";
@@ -27,32 +27,43 @@ export const openPdfWithPdfjs: OpenPdf = async (input) => {
   });
   const doc = await task.promise;
   const pageSizes: Size[] = [];
+  const pageRotations: PageRotation[] = [];
   for (let i = 1; i <= doc.numPages; i++) {
     const page = await doc.getPage(i);
     const vp = page.getViewport({ scale: 1 }); // rotation applied → displayed points (D6)
     pageSizes.push({ width: vp.width, height: vp.height });
+    pageRotations.push(normalizeRotation(page.rotate));
     page.cleanup();
   }
   // Printed page numbers (Update009): the PDF's /PageLabels, when it has them.
   const pageLabels = await doc.getPageLabels().catch(() => null);
-  return new PdfjsDocumentSource(doc, pageSizes, pageLabels && pageLabels.length === doc.numPages ? pageLabels : null, () => void task.destroy());
+  return new PdfjsDocumentSource(doc, pageSizes, pageRotations, pageLabels && pageLabels.length === doc.numPages ? pageLabels : null, () => void task.destroy());
 };
 
 class PdfjsDocumentSource implements PdfDocumentSource {
   constructor(
     private readonly doc: pdfjs.PDFDocumentProxy,
-    readonly pageSizes: readonly Size[],
+    public pageSizes: readonly Size[],
+    public pageRotations: readonly PageRotation[],
     readonly pageLabels: readonly string[] | null,
     private readonly destroyTask: () => void,
   ) {}
 
+  setPageRotation(pageNumber: number, rotation: PageRotation): void {
+    const i = pageNumber - 1;
+    const turns = turnsBetween(this.pageRotations[i] ?? 0, rotation);
+    this.pageSizes = this.pageSizes.map((s, k) => (k === i ? turnSize(s, turns) : s));
+    this.pageRotations = this.pageRotations.map((r, k) => (k === i ? rotation : r));
+  }
+
   async getPage(pageNumber: number): Promise<PdfPageHandle> {
     const page = await this.doc.getPage(pageNumber);
+    const rotation = this.pageRotations[pageNumber - 1];
     return {
       render(canvas, renderScale) {
         const ctx = canvas.getContext("2d");
         if (!ctx) return { promise: Promise.reject(new Error("no 2d context")), cancel: () => undefined };
-        const task = page.render({ canvas, canvasContext: ctx, viewport: page.getViewport({ scale: renderScale }) });
+        const task = page.render({ canvas, canvasContext: ctx, viewport: page.getViewport({ scale: renderScale, rotation }) });
         return {
           promise: task.promise.then(() => undefined),
           cancel: () => {
@@ -65,7 +76,7 @@ class PdfjsDocumentSource implements PdfDocumentSource {
         const layer = new pdfjs.TextLayer({
           textContentSource: page.streamTextContent(),
           container,
-          viewport: page.getViewport({ scale: 1 }),
+          viewport: page.getViewport({ scale: 1, rotation }),
         });
         return { promise: layer.render().then(() => undefined), cancel: () => layer.cancel() };
       },
@@ -105,7 +116,7 @@ class PdfjsDocumentSource implements PdfDocumentSource {
 
   async getTextRuns(pageNumber: number): Promise<TextRun[]> {
     const page = await this.doc.getPage(pageNumber);
-    const viewport = page.getViewport({ scale: 1 });
+    const viewport = page.getViewport({ scale: 1, rotation: this.pageRotations[pageNumber - 1] });
     const items = await readTextItems(page);
     const runs: TextRun[] = [];
     for (const item of items) {
@@ -116,12 +127,20 @@ class PdfjsDocumentSource implements PdfDocumentSource {
         if (item.hasEOL && last) last.eol = true;
         continue;
       }
-      const [, , , , e, f] = item.transform as number[];
-      const [x1, y1] = viewport.convertToViewportPoint(e!, f!);
-      const [x2, y2] = viewport.convertToViewportPoint(e! + item.width, f! + item.height);
+      // The run starts at (e, f) and reads along (a, b), with (c, d) pointing to the top of its letters.
+      const [a, b, c, d, e, f] = item.transform as [number, number, number, number, number, number];
+      const along = item.width / (Math.hypot(a, b) || 1);
+      const up = item.height / (Math.hypot(c, d) || 1);
+      const corner = (s: number, t: number) => viewport.convertToViewportPoint(e + a * along * s + c * up * t, f + b * along * s + d * up * t) as [number, number];
+      const corners = [corner(0, 0), corner(1, 0), corner(0, 1), corner(1, 1)];
+      const xs = corners.map((p) => p[0]);
+      const ys = corners.map((p) => p[1]);
+      const [x, y] = [Math.min(...xs), Math.min(...ys)];
+      const dir = ((Math.round((Math.atan2(corners[1]![1] - corners[0]![1], corners[1]![0] - corners[0]![0]) * 2) / Math.PI) + 4) % 4) as QuarterTurns;
       runs.push({
         str: item.str,
-        rect: { x: Math.min(x1!, x2!), y: Math.min(y1!, y2!), width: Math.abs(x2! - x1!), height: Math.abs(y2! - y1!) },
+        rect: { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y },
+        ...(dir ? { dir } : {}),
         ...(item.hasEOL ? { eol: true } : {}),
       });
     }

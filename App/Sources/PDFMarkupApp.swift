@@ -130,6 +130,7 @@ struct RootView: View {
         .onAppear {
             store.setProfileCSS(dsTheme.profile.css)
             store.sync(tabs.tabs)
+            store.model(tabs.focusedID)?.focusWebView()
         }
         .onChange(of: tabs.tabs.map(\.id)) { _, _ in store.sync(tabs.tabs) }
         .onChange(of: tabs.focusedID) { _, id in
@@ -174,7 +175,8 @@ struct RootView: View {
         guard let model = store.model(tabs.focusedID), model.phase == .ready else { return nil }
         return DocumentCommandTarget(
             printDocument: { model.requestPrint() },
-            find: { model.requestFind($0) }
+            find: { model.requestFind($0) },
+            rotate: { model.requestRotate($0) }
         )
     }
 
