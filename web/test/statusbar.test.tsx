@@ -43,10 +43,11 @@ describe("status bar (Update007)", () => {
 });
 
 describe("app menu keys pass through the page (Update007)", () => {
-  it("lets ⌘O, ⌘W, ⌥⌘S and ⌃Tab reach the menu", () => {
+  it("lets ⌘O, ⌘W, ⌘I, ⌥⌘S and ⌃Tab reach the menu", () => {
     expect(isAppMenuKey(key("o", "KeyO", { metaKey: true }))).toBe(true);
     expect(isAppMenuKey(key("W", "KeyW", { metaKey: true }))).toBe(true);
     expect(isAppMenuKey(key("ß", "KeyS", { metaKey: true, altKey: true }))).toBe(true);
+    expect(isAppMenuKey(key("i", "KeyI", { metaKey: true }))).toBe(true);
     expect(isAppMenuKey(key("Tab", "Tab", { ctrlKey: true }))).toBe(true);
   });
 
@@ -54,6 +55,7 @@ describe("app menu keys pass through the page (Update007)", () => {
     expect(isAppMenuKey(key("s", "KeyS", { metaKey: true }))).toBe(false);
     expect(isAppMenuKey(key("z", "KeyZ", { metaKey: true }))).toBe(false);
     expect(isAppMenuKey(key("o", "KeyO"))).toBe(false);
+    expect(isAppMenuKey(key("i", "KeyI"))).toBe(false);
     expect(isAppMenuKey(key("Tab", "Tab"))).toBe(false);
   });
 });

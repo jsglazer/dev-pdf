@@ -121,7 +121,7 @@ struct RootView: View {
                         }
                     }
                 }
-                .navigationTitle(tabs.focused?.pdfURL.lastPathComponent ?? "DevPDF")
+                .navigationTitle(windowTitle)
             }
         }
         .modifier(LibraryPresentations(library: library))
@@ -148,6 +148,16 @@ struct RootView: View {
                 break
             }
         }
+    }
+
+    /// Mac: the full path of the focused PDF (Update015); the tabs show the names.
+    private var windowTitle: String {
+        guard let url = tabs.focused?.pdfURL else { return "DevPDF" }
+        #if os(macOS)
+        return FilePaths.display(url)
+        #else
+        return url.lastPathComponent
+        #endif
     }
 
     @ViewBuilder
@@ -190,6 +200,7 @@ struct RootView: View {
             open: { library.requestImport(.pdf) },
             openRecent: { library.open($0) },
             closeTab: { library.tabs.closeFocused() },
+            showFileInfo: { library.infoRequest = library.tabs.focused },
             showSideBySide: { library.tabs.showSideBySide(with: $0) },
             toggleSideBySide: { library.tabs.toggleSideBySide() },
             showAdjacentTab: { library.tabs.showAdjacent($0) }

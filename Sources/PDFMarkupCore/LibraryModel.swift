@@ -34,6 +34,8 @@ public final class LibraryModel {
     /// The open documents (Update007): tabs, the side-by-side pair, and the focused pane.
     public var tabs = DocumentTabs()
     public var errorMessage: String?
+    /// The open PDF whose File Info is showing (Update015).
+    public var infoRequest: OpenRequest?
 
     public enum ImportKind: Sendable { case pdf, folder }
     public var importKind: ImportKind = .pdf

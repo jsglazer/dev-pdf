@@ -109,6 +109,14 @@ private struct TabItem: View {
                 Button("Show One Document") { library.tabs.showSinglePane() }
             }
             Divider()
+            #if os(macOS)
+            Button("Show in Finder") { FileReveal.inFinder(tab.pdfURL) }
+            if FileReveal.devFilesIsAvailable {
+                Button("Show in DevFiles") { FileReveal.inDevFiles(tab.pdfURL) }
+            }
+            #endif
+            Button("File Info…") { library.infoRequest = tab }
+            Divider()
             Button("Close Tab") { library.tabs.close(tab.id) }
             Button("Close Other Tabs") { library.tabs.closeOthers(than: tab.id) }
                 .disabled(tabs.tabs.count < 2)
@@ -173,6 +181,7 @@ struct TabCommandTarget {
     let open: @MainActor () -> Void
     let openRecent: @MainActor (URL) -> Void
     let closeTab: @MainActor () -> Void
+    let showFileInfo: @MainActor () -> Void
     let showSideBySide: @MainActor (UUID) -> Void
     let toggleSideBySide: @MainActor () -> Void
     let showAdjacentTab: @MainActor (Int) -> Void
@@ -189,7 +198,7 @@ extension FocusedValues {
     }
 }
 
-/// File ▸ Open… (⌘O) and Open Recent, File ▸ Close Tab (⌘W; with no tab open on Mac it closes the window), and View ▸ side-by-side and next / previous tab (Update007). The page passes these keys on to the menu (it never handles them), so they work with the document focused too.
+/// File ▸ Open… (⌘O) and Open Recent, File ▸ Close Tab (⌘W; with no tab open on Mac it closes the window), File ▸ File Info… (⌘I, Update015), and View ▸ side-by-side and next / previous tab (Update007). The page passes these keys on to the menu (it never handles them), so they work with the document focused too.
 struct TabCommands: Commands {
     @FocusedValue(\.tabCommands) private var target
 
@@ -213,6 +222,10 @@ struct TabCommands: Commands {
             Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
                 .keyboardShortcut("w", modifiers: [.command, .shift])
             #endif
+            Divider()
+            Button("File Info…") { target?.showFileInfo() }
+                .keyboardShortcut("i", modifiers: .command)
+                .disabled(target?.hasTabs != true)
         }
         CommandGroup(after: .sidebar) {
             Button(target?.isSideBySide == true ? "Show One Document" : "Show Side by Side") { target?.toggleSideBySide() }

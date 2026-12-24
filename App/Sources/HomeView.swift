@@ -83,6 +83,7 @@ struct LibraryPresentations: ViewModifier {
                 library.finishImport(result)
             }
             .fileDialogDefaultDirectory(library.importDirectory)
+            .sheet(item: $library.infoRequest) { FileInfoView(request: $0) }
             .alert("Error", isPresented: Binding(get: { library.errorMessage != nil }, set: { if !$0 { library.errorMessage = nil } })) {
                 Button("OK", role: .cancel) {}
             } message: {
