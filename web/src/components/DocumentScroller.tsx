@@ -249,10 +249,13 @@ export function DocumentScroller(props: Props) {
       return { x: clientX - r.left, y: clientY - r.top };
     };
 
+    /** Annotate mode: the Pencil on the page. Until it lifts, touches (a resting palm) neither scroll nor zoom, or the text would move under it (Update017). */
+    let penDown: number | null = null;
     const onGestureStart = (e: Event) => {
       const g = e as GestureEventLike;
       e.preventDefault();
       e.stopPropagation();
+      if (penDown !== null) return;
       zoom.beginGesture(anchorOf(g.clientX, g.clientY), { left: scroller.scrollLeft, top: scroller.scrollTop });
     };
     const onGestureChange = (e: Event) => {
@@ -293,6 +296,7 @@ export function DocumentScroller(props: Props) {
     let multiTouch = false;
     const onPointerDown = (e: PointerEvent) => {
       noteStylus(e.pointerType);
+      if (e.pointerType === "pen" && mode === "annotate") penDown = e.pointerId;
       const route = routePointer(e.pointerType, platform, mode, stylusSeen());
       if (route === "fingerTool") {
         pan.start(e.pointerId, e.clientX, e.clientY);
@@ -304,6 +308,7 @@ export function DocumentScroller(props: Props) {
       }
       if (route !== "documentPan") return;
       e.stopPropagation();
+      if (penDown !== null) return;
       pan.start(e.pointerId, e.clientX, e.clientY);
     };
     const onPointerMove = (e: PointerEvent) => {
@@ -321,7 +326,11 @@ export function DocumentScroller(props: Props) {
       if (route !== "documentPan") return;
       e.stopPropagation();
       const d = pan.move(e.pointerId, e.clientX, e.clientY);
-      if (d) scroller.scrollBy(d.dx, d.dy);
+      if (d && penDown === null) scroller.scrollBy(d.dx, d.dy);
+    };
+    // On window: the Pencil may lift anywhere.
+    const onPenUp = (e: PointerEvent) => {
+      if (e.pointerId === penDown) penDown = null;
     };
     const onPointerUp = (e: PointerEvent) => {
       const route = routePointer(e.pointerType, platform, mode, stylusSeen());
@@ -339,6 +348,8 @@ export function DocumentScroller(props: Props) {
     window.addEventListener("gesturestart", onGestureStart, { capture: true, passive: false });
     window.addEventListener("gesturechange", onGestureChange, { capture: true, passive: false });
     window.addEventListener("gestureend", onGestureEnd, { capture: true, passive: false });
+    window.addEventListener("pointerup", onPenUp, { capture: true });
+    window.addEventListener("pointercancel", onPenUp, { capture: true });
     stack.addEventListener("wheel", onWheel, { capture: true, passive: false });
     stack.addEventListener("pointerdown", onPointerDown, { capture: true });
     stack.addEventListener("pointermove", onPointerMove, { capture: true });
@@ -348,6 +359,8 @@ export function DocumentScroller(props: Props) {
       window.removeEventListener("gesturestart", onGestureStart, { capture: true });
       window.removeEventListener("gesturechange", onGestureChange, { capture: true });
       window.removeEventListener("gestureend", onGestureEnd, { capture: true });
+      window.removeEventListener("pointerup", onPenUp, { capture: true });
+      window.removeEventListener("pointercancel", onPenUp, { capture: true });
       stack.removeEventListener("wheel", onWheel, { capture: true });
       stack.removeEventListener("pointerdown", onPointerDown, { capture: true });
       stack.removeEventListener("pointermove", onPointerMove, { capture: true });

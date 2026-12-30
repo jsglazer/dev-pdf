@@ -36,7 +36,7 @@ interface Props {
 const HIT_SLOP_PX = 8;
 
 type Drag =
-  | { kind: "text"; anchor: Range | null; start: Point; quads: Quad[] }
+  | { kind: "text"; anchor: Range | null; last: Range | null; start: Point; quads: Quad[] }
   | { kind: "ink"; points: Point[] }
   | { kind: "move"; id: string; start: Point; dx: number; dy: number }
   | { kind: "resize"; id: string; start: Point; width: number; dw: number }
@@ -56,6 +56,8 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
   const inputRef = useRef<HTMLDivElement | null>(null);
   const textRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<Drag | null>(null);
+  /** The pointer that owns the drag: a palm resting next to the Pencil must not move or end it (Update017). */
+  const dragPointer = useRef<number | null>(null);
   const [preview, setPreview] = useState<Drag | null>(null);
 
   // PDF.js text layer: on every rendered page, in every mode (text selection and copy).
@@ -95,9 +97,9 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
   };
 
   /** Caret under a client point in this page's text layer (snapping to the nearest text). */
-  const caretAt = (clientX: number, clientY: number): Range | null => {
+  const caretAt = (clientX: number, clientY: number, previous?: Range | null): Range | null => {
     const pageEl = rootRef.current?.closest<HTMLElement>(".page");
-    return pageEl ? caretInPage(pageEl, clientX, clientY) : null;
+    return pageEl ? caretInPage(pageEl, clientX, clientY, previous) : null;
   };
 
   /** Quads (one per line) covering the text between two carets. */
@@ -127,6 +129,7 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
     if (!active || e.button !== 0 || annot.textEdit) return;
     const p = toPage(e.clientX, e.clientY);
     const tool = annot.tool;
+    dragPointer.current = e.pointerId;
     e.currentTarget.setPointerCapture(e.pointerId);
     e.preventDefault();
     const selected = annot.selectedId ? annots.find((a) => a.id === annot.selectedId) : undefined;
@@ -142,7 +145,7 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
       else if (e.pointerType !== "touch") startTextSelectionDrag(e.nativeEvent);
     } else if (isTextMarkup(tool)) {
       const anchor = caretAt(e.clientX, e.clientY);
-      dragRef.current = { kind: "text", anchor, start: p, quads: [] };
+      dragRef.current = { kind: "text", anchor, last: anchor, start: p, quads: [] };
     } else if (tool === "ink") {
       dragRef.current = { kind: "ink", points: [p] };
     } else {
@@ -153,7 +156,7 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
 
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const d = dragRef.current;
-    if (!d) return;
+    if (!d || e.pointerId !== dragPointer.current) return;
     if (d.kind === "pan") {
       rootRef.current?.closest(".scroller")?.scrollBy(d.x - e.clientX, d.y - e.clientY);
       d.x = e.clientX;
@@ -171,8 +174,11 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
       d.dw = Math.max(FREETEXT_MIN_WIDTH - d.width, p.x - d.start.x);
     } else if (d.kind === "text") {
       if (d.anchor) {
-        const caret = caretAt(e.clientX, e.clientY);
-        if (caret) d.quads = textQuads(d.anchor, caret);
+        const caret = caretAt(e.clientX, e.clientY, d.last);
+        if (caret) {
+          d.last = caret;
+          d.quads = textQuads(d.anchor, caret);
+        }
       } else {
         d.quads = rectQuad(d.start, p); // no text under the start (a scan): mark an area instead
       }
@@ -181,6 +187,7 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
   };
 
   const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== dragPointer.current) return;
     const d = dragRef.current;
     dragRef.current = null;
     setPreview(null);
@@ -306,7 +313,8 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
-          onPointerCancel={() => {
+          onPointerCancel={(e) => {
+            if (e.pointerId !== dragPointer.current) return;
             dragRef.current = null;
             setPreview(null);
           }}
