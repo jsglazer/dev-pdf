@@ -17,6 +17,7 @@ import type { PreviewCache } from "./previewCache";
 import type { EquationRenderer } from "../equations/equation";
 import type { SearchHighlights } from "./FindBar";
 import { ARROW_SCROLL_PX, arrowStep, textColumn } from "./pageNav";
+import { nearSelectionHandle } from "./textSelection";
 
 /** Toolbar zoom: in / out, Fit Width, and (Update009) Fit Page and Fit Text. */
 export type ZoomKind = "in" | "out" | "fit" | "fitPage" | "fitText";
@@ -32,6 +33,8 @@ interface Props {
   source: PdfDocumentSource;
   platform: Platform;
   mode: Mode;
+  /** iPad, Annotate mode, text selected: touches reach the text, for the handles iPadOS draws (see usesNativeHandles). */
+  nativeSelection?: boolean;
   activePage: number | null;
   readOnly: boolean;
   sceneEpoch: number;
@@ -308,7 +311,7 @@ export function DocumentScroller(props: Props) {
       }
       if (route !== "documentPan") return;
       e.stopPropagation();
-      if (penDown !== null) return;
+      if (penDown !== null || nearSelectionHandle(e.clientX, e.clientY)) return;
       pan.start(e.pointerId, e.clientX, e.clientY);
     };
     const onPointerMove = (e: PointerEvent) => {
@@ -372,7 +375,7 @@ export function DocumentScroller(props: Props) {
   return (
     <div
       ref={scrollerRef}
-      className={`scroller mode-${mode}`}
+      className={`scroller mode-${mode}${platform === "ios" ? " ios" : ""}${props.nativeSelection ? " native-selection" : ""}`}
       data-testid="scroller"
       onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
     >

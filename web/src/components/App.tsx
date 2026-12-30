@@ -13,7 +13,7 @@ import { StatusBar } from "./StatusBar";
 import type { EquationRenderer } from "../equations/equation";
 import { isTextMarkup, type Quad, type RGB } from "../annotations/model";
 import { navKey } from "./pageNav";
-import { pdfTextSelection, pointInRange, selectionQuads } from "./textSelection";
+import { pdfTextSelection, pointInRange, selectionQuads, usesNativeHandles } from "./textSelection";
 import { Sidebar, type SidebarTab } from "./Sidebar";
 import { FindBar, searchHighlights, useFind } from "./FindBar";
 import { copyPlainText, unwrappedSelectionText } from "./unwrapCopy";
@@ -439,6 +439,7 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
           controller={controller}
           source={source}
           platform={state.platform}
+          nativeSelection={textSelected && usesNativeHandles(state.platform, state.annot.tool)}
           mode={state.mode}
           activePage={state.activePage}
           readOnly={state.readOnly}

@@ -3,7 +3,8 @@ import type { ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DocumentScroller } from "../src/components/DocumentScroller";
 import { resetStylusSeen } from "../src/components/inputRouting";
-import { caretAtPoint, startTextSelectionDrag } from "../src/components/textSelection";
+import { runReach } from "../src/components/textCells";
+import { caretAtPoint, nearSelectionHandle, startTextSelectionDrag, textRects, usesNativeHandles } from "../src/components/textSelection";
 import { fakePdfSource, FakeScheduler } from "./fixtures/fakes";
 
 vi.mock("../src/components/DocumentView", () => ({ DocumentView: () => <div data-testid="paper" /> }));
@@ -149,5 +150,66 @@ describe("Update017: a palm next to the Pencil", () => {
       paper.dispatchEvent(pointer("pointermove", 3, "touch", 300, 280));
       expect(scrollBy).toHaveBeenCalledWith(0, 20);
     });
+  });
+});
+
+describe("Update017: the iPad's own selection handles in Annotate mode", () => {
+  it("get the text for Select and the text markup tools on iPad only", () => {
+    expect((["select", "highlight", "underline", "strikeout"] as const).every((t) => usesNativeHandles("ios", t))).toBe(true);
+    expect((["ink", "note", "freetext"] as const).some((t) => usesNativeHandles("ios", t))).toBe(false);
+    expect(usesNativeHandles("macos", "select")).toBe(false);
+  });
+
+  it("a touch on a handle is told apart from a touch elsewhere", () => {
+    const nodes = buildPage();
+    Range.prototype.getClientRects = () => [box(200, 100, 50, 12)] as unknown as DOMRectList;
+    expect(nearSelectionHandle(250, 118)).toBe(false); // nothing selected
+    window.getSelection()!.setBaseAndExtent(nodes[0]!, 10, nodes[0]!, 15);
+    expect(nearSelectionHandle(250, 118)).toBe(true);
+    expect(nearSelectionHandle(200, 90)).toBe(true);
+    expect(nearSelectionHandle(400, 300)).toBe(false);
+  });
+});
+
+describe("Update017: hit areas for the selection handles", () => {
+  const rect = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
+  const page = rect(0, 0, 600, 800);
+
+  it("reach halfway to the neighbours, else to the page edge", () => {
+    const [a, b, c] = runReach([rect(100, 100, 200, 12), rect(100, 120, 80, 12), rect(184, 120, 40, 12)], page);
+    expect(a).toEqual({ left: 100, right: 300, top: 100, bottom: 4 });
+    expect(b).toEqual({ left: 100, right: 2, top: 4, bottom: 668 });
+    expect(c).toEqual({ left: 2, right: 376, top: 4, bottom: 668 });
+  });
+
+  it("stop halfway to the other column", () => {
+    const [l, r] = runReach([rect(50, 100, 200, 12), rect(290, 105, 200, 12)], page);
+    expect(l!.right).toBe(20);
+    expect(r!.left).toBe(20);
+  });
+
+  it("never cover the letter under an accent", () => {
+    const [, accent] = runReach([rect(100, 100, 8, 12), rect(101, 97, 5, 12), rect(120, 100, 50, 12)], page);
+    expect(accent!.top + accent!.bottom).toBe(0);
+  });
+});
+
+describe("Update017: marking a selection", () => {
+  it("measures the letters, not the padded elements", () => {
+    const nodes = buildPage();
+    const measured: (Node | null)[] = [];
+    Range.prototype.getClientRects = function (this: Range) {
+      measured.push(this.startContainer === this.endContainer ? this.startContainer : null);
+      return [this.getBoundingClientRect()] as unknown as DOMRectList;
+    };
+    const range = document.createRange();
+    range.setStart(nodes[0]!, 7);
+    range.setEnd(nodes[2]!, 7);
+    expect(textRects(range).map((r) => [r.left, r.top, r.width])).toEqual([
+      [170, 100, 310],
+      [100, 114, 100],
+      [100, 128, 70],
+    ]);
+    expect(measured).toEqual([nodes[0], nodes[1], nodes[2]]);
   });
 });

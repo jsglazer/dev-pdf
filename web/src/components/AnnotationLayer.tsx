@@ -17,7 +17,8 @@ import {
   type Quad,
 } from "../annotations/model";
 import type { AnnotState, AnnotTextEdit, DocumentController, Mode } from "../controller/documentController";
-import { caretInPage, selectWordAt, startTextSelectionDrag, textDirection } from "./textSelection";
+import { layOutTextCells } from "./textCells";
+import { caretInPage, selectWordAt, startTextSelectionDrag, textDirection, textRects } from "./textSelection";
 import { CANCEL_ANNOT_DRAG_EVENT } from "./inputRouting";
 import type { Point, Rect, Size } from "../geometry/coords";
 import type { PdfDocumentSource } from "../pdf/pdfSource";
@@ -70,7 +71,11 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
       if (cancelled || !handle.renderTextLayer) return;
       const task = handle.renderTextLayer(container);
       cancel = task.cancel;
-      task.promise.catch(() => undefined);
+      task.promise
+        .then(() => {
+          if (!cancelled) layOutTextCells(container);
+        })
+        .catch(() => undefined);
     });
     return () => {
       cancelled = true;
@@ -111,7 +116,7 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
     sel.setEnd(e.startContainer, e.startOffset);
     const root = rootRef.current?.getBoundingClientRect();
     if (!root) return [];
-    const rects: Rect[] = [...sel.getClientRects()].map((r) => ({
+    const rects: Rect[] = textRects(sel).map((r) => ({
       x: (r.left - root.left) / zoom,
       y: (r.top - root.top) / zoom,
       width: r.width / zoom,
@@ -305,6 +310,7 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
           e.preventDefault();
           startTextSelectionDrag(e.nativeEvent);
         }}
+        onDoubleClick={onDoubleClick} // Annotate mode with text selected, when the input layer is out of the way
       />
       {active && (
         <div
