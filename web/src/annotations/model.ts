@@ -9,7 +9,9 @@ import { turnBack, turnPoint, turnRect, turnSize, type Point, type QuarterTurns,
  * the Excalidraw scene. pdfAnnotations.ts converts to and from PDF user space.
  */
 
-export type AnnotKind = "highlight" | "underline" | "strikeout" | "note" | "ink" | "freetext";
+export type AnnotKind = "highlight" | "underline" | "strikeout" | "note" | "ink" | "freetext" | ShapeKind;
+/** Shapes (Update018): /Line, /Square and /Circle. A circle is an oval with equal sides. */
+export type ShapeKind = "line" | "rect" | "oval";
 export type TextMarkupKind = "highlight" | "underline" | "strikeout";
 
 export interface RGB {
@@ -33,10 +35,13 @@ export interface Annot {
   rect: Rect;
   /** Text markup only. */
   quads?: readonly Quad[];
-  /** Ink only: one polyline per stroke. */
+  /** Ink: one polyline per stroke. Line: one path with its two ends. */
   paths?: readonly (readonly Point[])[];
-  /** Ink only: stroke width in points. */
+  /** Ink and shapes: stroke width in points. A rectangle's or oval's `rect` is the middle of its outline. */
   strokeWidth?: number;
+  /** Rectangle and oval: background colour (absent: none) and its opacity, 0..1. */
+  fill?: RGB;
+  fillOpacity?: number;
   /** Note comment, free-text body, or the comment attached to a markup. */
   contents: string;
   /** Free text only: font size in points. */
@@ -45,6 +50,8 @@ export interface Annot {
 
 export const isTextMarkup = (k: string): k is TextMarkupKind =>
   k === "highlight" || k === "underline" || k === "strikeout";
+
+export const isShape = (k: string): k is ShapeKind => k === "line" || k === "rect" || k === "oval";
 
 /** The six swatches the tool strip offers (PDF Expert-like). */
 export const PALETTE: readonly { name: string; color: RGB }[] = [
@@ -56,7 +63,10 @@ export const PALETTE: readonly { name: string; color: RGB }[] = [
   { name: "Black", color: { r: 0, g: 0, b: 0 } },
 ];
 
-export const INK_WIDTHS = [1, 2, 4] as const;
+/** Widths offered for the pen and for shape outlines, in points. */
+export const INK_WIDTHS = [0.25, 0.5, 0.75, 1, 2, 4] as const;
+export const DEFAULT_INK_WIDTH = 2;
+export const DEFAULT_SHAPE_WIDTH = 1;
 export const FREETEXT_SIZES = [10, 14, 20] as const;
 export const NOTE_SIZE = 20;
 export const FREETEXT_PADDING = 2;
@@ -192,12 +202,81 @@ function pointInPolygon(p: Point, poly: readonly Point[]): boolean {
   return inside;
 }
 
-function distToSegment(p: Point, a: Point, b: Point): number {
+export function distToSegment(p: Point, a: Point, b: Point): number {
   const ab = sub(b, a);
   const l2 = ab.x * ab.x + ab.y * ab.y;
   if (l2 === 0) return len(sub(p, a));
   const t = Math.max(0, Math.min(1, ((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / l2));
   return len(sub(p, add(a, mul(ab, t))));
+}
+
+function distToPath(p: Point, path: readonly Point[]): number {
+  let best = path[0] ? len(sub(p, path[0])) : Infinity;
+  for (let k = 1; k < path.length; k++) best = Math.min(best, distToSegment(p, path[k - 1]!, path[k]!));
+  return best;
+}
+
+// ---- shapes (Update018) ---------------------------------------------------------------------------
+
+/** The outline of a rectangle or oval as a closed path. */
+export function shapeOutline(a: Pick<Annot, "kind" | "rect">): Point[] {
+  const { x, y, width: w, height: h } = a.rect;
+  if (a.kind !== "oval") return [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }, { x, y }];
+  return Array.from({ length: 49 }, (_, i) => {
+    const t = (i / 48) * 2 * Math.PI;
+    return { x: x + (w / 2) * (1 + Math.cos(t)), y: y + (h / 2) * (1 + Math.sin(t)) };
+  });
+}
+
+export function insideShape(a: Pick<Annot, "kind" | "rect">, p: Point): boolean {
+  return pointInPolygon(p, shapeOutline(a));
+}
+
+export interface ShapeGeometry {
+  kind: ShapeKind;
+  rect: Rect;
+  paths?: readonly (readonly Point[])[];
+}
+
+/** The shape between the two ends of a drag. `even`: equal sides (a circle or square), or a line at a multiple of 45°. */
+export function shapeBetween(kind: ShapeKind, a: Point, b: Point, strokeWidth: number, even = false): ShapeGeometry {
+  let end = b;
+  const d = sub(b, a);
+  if (even && kind === "line") {
+    const step = Math.PI / 4;
+    const angle = Math.round(Math.atan2(d.y, d.x) / step) * step;
+    end = add(a, { x: Math.cos(angle) * len(d), y: Math.sin(angle) * len(d) });
+  } else if (even) {
+    const side = Math.max(Math.abs(d.x), Math.abs(d.y));
+    end = add(a, { x: d.x < 0 ? -side : side, y: d.y < 0 ? -side : side });
+  }
+  if (kind === "line") return { kind, rect: inkBounds([[a, end]], strokeWidth), paths: [[a, end]] };
+  return { kind, rect: boundsOfPoints([a, end]) };
+}
+
+/** Oval with equal sides: resizing keeps it a circle. */
+export const isCircle = (a: Pick<Annot, "kind" | "rect">): boolean => a.kind === "oval" && Math.abs(a.rect.width - a.rect.height) < 0.05;
+
+/** The points a selected shape is resized by, each with the point that stays put. */
+export function shapeHandles(a: Annot): { at: Point; fixed: Point }[] {
+  if (a.kind === "line") {
+    const [p, q] = a.paths?.[0] ?? [];
+    return p && q ? [{ at: p, fixed: q }, { at: q, fixed: p }] : [];
+  }
+  if (a.kind !== "rect" && a.kind !== "oval") return [];
+  const c = quadFromRect(a.rect);
+  return [0, 1, 2, 3].map((i) => ({ at: c[i]!, fixed: c[3 - i]! }));
+}
+
+/** `a` moved by (dx, dy) displayed points. */
+export function translateAnnot(a: Annot, dx: number, dy: number): Annot {
+  const by = { x: dx, y: dy };
+  return { ...a, rect: { ...a.rect, x: a.rect.x + dx, y: a.rect.y + dy }, ...(a.paths ? { paths: a.paths.map((p) => p.map((q) => add(q, by))) } : {}) };
+}
+
+/** `a` with another stroke width; the bounds of ink and lines include the stroke. */
+export function withStrokeWidth(a: Annot, strokeWidth: number): Annot {
+  return { ...a, strokeWidth, ...(a.paths ? { rect: inkBounds(a.paths, strokeWidth) } : {}) };
 }
 
 const inRect = (p: Point, r: Rect, slop: number) =>
@@ -216,12 +295,15 @@ export function hitTest(annots: readonly Annot[], p: Point, slop: number): Annot
         if ((a.quads ?? []).some((q) => pointInPolygon(p, [q[0], q[1], q[3], q[2]]) || inRect(p, boundsOfPoints(q), slop / 2)))
           return a;
         break;
+      case "rect":
+      case "oval":
+        if (a.fill && insideShape(a, p)) return a;
+        if (distToPath(p, shapeOutline(a)) <= (a.strokeWidth ?? 1) / 2 + slop) return a;
+        break;
       case "ink":
+      case "line":
         for (const path of a.paths ?? []) {
-          for (let k = 0; k < path.length; k++) {
-            const d = k === 0 ? len(sub(p, path[0]!)) : distToSegment(p, path[k - 1]!, path[k]!);
-            if (d <= (a.strokeWidth ?? 1) / 2 + slop) return a;
-          }
+          if (distToPath(p, path) <= (a.strokeWidth ?? 1) / 2 + slop) return a;
         }
         break;
       default:

@@ -70,6 +70,72 @@ export function removeOutlineItem(items: readonly OutlineItem[], id: string): Ou
   return out;
 }
 
+/** Where a new entry goes: after an entry, as the last entry under one, or (null) at the top level in page order. */
+export type OutlinePlace = { after: string } | { into: string } | null;
+/** One step of a move: among its siblings, under the entry before it, or out to its parent's level. */
+export type OutlineMove = "up" | "down" | "in" | "out";
+
+/** Inserts `item` at `place` (Update018). */
+export function insertOutlineItem(items: readonly OutlineItem[], item: OutlineItem, place: OutlinePlace): OutlineItem[] {
+  if (!place) return addBookmark(items, item);
+  if ("into" in place) return updateOutlineItem(items, place.into, (it) => ({ ...it, open: true, children: [...it.children, item] }));
+  return items.flatMap((it) => (it.id === place.after ? [it, item] : [it.children.length ? { ...it, children: insertOutlineItem(it.children, item, place) } : it]));
+}
+
+interface Spot {
+  siblings: readonly OutlineItem[];
+  index: number;
+  parent: OutlineItem | null;
+  depth: number;
+}
+
+function findSpot(items: readonly OutlineItem[], id: string, parent: OutlineItem | null = null, depth = 0): Spot | null {
+  const index = items.findIndex((it) => it.id === id);
+  if (index >= 0) return { siblings: items, index, parent, depth };
+  for (const it of items) {
+    const found = findSpot(it.children, id, it, depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+const height = (it: OutlineItem): number => 1 + Math.max(0, ...it.children.map(height));
+
+/** Which moves entry `id` can make. */
+export function outlineMoves(items: readonly OutlineItem[], id: string): Record<OutlineMove, boolean> {
+  const s = findSpot(items, id);
+  return {
+    up: !!s && s.index > 0,
+    down: !!s && s.index < s.siblings.length - 1,
+    in: !!s && s.index > 0 && s.depth + height(s.siblings[s.index]!) < MAX_DEPTH,
+    out: !!s && s.parent !== null,
+  };
+}
+
+/** True when a sub-entry of `id` stays within the depth an outline can be read back at. */
+export function canNestUnder(items: readonly OutlineItem[], id: string): boolean {
+  const s = findSpot(items, id);
+  return !!s && s.depth + 1 < MAX_DEPTH;
+}
+
+/** Moves entry `id`, with everything under it, one step (Update018). */
+export function moveOutlineItem(items: readonly OutlineItem[], id: string, move: OutlineMove): OutlineItem[] {
+  const s = findSpot(items, id);
+  if (!s || !outlineMoves(items, id)[move]) return [...items];
+  const item = s.siblings[s.index]!;
+  const level = [...s.siblings];
+  level.splice(s.index, 1);
+  const setLevel = (next: OutlineItem[]) => (s.parent ? updateOutlineItem(items, s.parent.id, (p) => ({ ...p, children: next })) : next);
+  if (move === "in") {
+    const before = level[s.index - 1]!;
+    level[s.index - 1] = { ...before, open: true, children: [...before.children, item] };
+    return setLevel(level);
+  }
+  if (move === "out") return insertOutlineItem(setLevel(level), item, { after: s.parent!.id });
+  level.splice(s.index + (move === "up" ? -1 : 1), 0, item);
+  return setLevel(level);
+}
+
 // ---- reading ------------------------------------------------------------------------------------------
 
 interface Source {

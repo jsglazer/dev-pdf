@@ -23,6 +23,10 @@ interface Props {
   annotateDisabledReason: string | null;
   onGoTo: (page: number) => void;
   onZoom: (kind: ZoomKind) => void;
+  /** Split view (Update018): null while there is one view. */
+  split: "columns" | "rows" | null;
+  onSplit: () => void;
+  onTurnSplit: () => void;
   onExport: () => void;
   onPrint: () => void;
   /** null = hidden (not in markup mode). `editing` = kind of the selected equation / note, if any. */
@@ -43,7 +47,7 @@ export function Toolbar(p: Props) {
         onClick={p.onToggleSidebar}
         aria-pressed={p.sidebarOpen}
         aria-label="Sidebar"
-        title="Sidebar: bookmarks, outline, annotations and markup"
+        title="Sidebar: pages, bookmarks, outline, annotations and markup"
       >
         ☰
       </button>
@@ -113,6 +117,19 @@ export function Toolbar(p: Props) {
       <button type="button" onClick={() => p.onZoom("in")} aria-label="Zoom in">
         +
       </button>
+      <button type="button" className={p.split ? "active" : ""} onClick={p.onSplit} aria-pressed={p.split !== null} title="Split view: two places in this PDF at once (⇧⌘S)">
+        Split
+      </button>
+      {p.split && (
+        <button
+          type="button"
+          onClick={p.onTurnSplit}
+          aria-label={p.split === "columns" ? "Arrange top and bottom" : "Arrange left and right"}
+          title={p.split === "columns" ? "Arrange the two views top and bottom" : "Arrange the two views left and right"}
+        >
+          {p.split === "columns" ? "⬒" : "◧"}
+        </button>
+      )}
       {p.rich && (
         <>
           <button
@@ -139,7 +156,7 @@ export function Toolbar(p: Props) {
         onClick={p.onToggleAnnotate}
         disabled={p.annotateDisabledReason !== null}
         aria-pressed={p.mode === "annotate"}
-        title={p.annotateDisabledReason ?? "Highlight, underline, strike, pen, notes and text boxes saved into the PDF itself"}
+        title={p.annotateDisabledReason ?? "Highlight, underline, strike, pen, shapes, notes and text boxes saved into the PDF itself"}
       >
         {p.mode === "annotate" ? "Done" : "Annotate"}
       </button>

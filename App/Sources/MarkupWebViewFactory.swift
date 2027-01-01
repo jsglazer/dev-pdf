@@ -137,6 +137,7 @@ final class FocusReportingWebView: WKWebView {
     override init(frame: CGRect, configuration: WKWebViewConfiguration) {
         super.init(frame: frame, configuration: configuration)
         addGestureRecognizer(focusTap)
+        addInteraction(UIPencilInteraction(delegate: self))
     }
 
     @available(*, unavailable)
@@ -148,8 +149,19 @@ final class FocusReportingWebView: WKWebView {
     }
 
     @objc private func tapped() { onFocus?() }
+
+    /// The Apple Pencil's side was double-tapped (Update018).
+    var onPencilDoubleTap: (@MainActor () -> Void)?
     #endif
 }
+
+#if os(iOS)
+extension FocusReportingWebView: UIPencilInteractionDelegate {
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
+        onPencilDoubleTap?()
+    }
+}
+#endif
 
 #if os(iOS)
 /// Lets the focus tap run alongside WebKit's own gesture recognizers.

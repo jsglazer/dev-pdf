@@ -5,6 +5,7 @@ import { quadFromRect } from "../src/annotations/model";
 import { AnnotatedPdf } from "../src/annotations/pdfAnnotations";
 import { createMemoryTransportPair } from "../src/bridge/transport";
 import { Sidebar, type SidebarTab } from "../src/components/Sidebar";
+import { PreviewCache } from "../src/components/previewCache";
 import { DocumentController } from "../src/controller/documentController";
 import { FakeScheduler, fakePdfSource } from "./fixtures/fakes";
 
@@ -37,7 +38,7 @@ describe("Sidebar (Update004)", () => {
     const { controller, source } = await boot();
     const onNavigate = vi.fn();
     const view = (tab: SidebarTab) => (
-      <Sidebar tab={tab} onTab={() => undefined} state={controller.getState()} controller={controller} source={source} currentPage={2} onNavigate={onNavigate} renameRequest={null} />
+      <Sidebar tab={tab} onTab={() => undefined} state={controller.getState()} controller={controller} source={source} previewCache={new PreviewCache(async () => null)} currentPage={2} onNavigate={onNavigate} renameRequest={null} />
     );
     const r = render(view("bookmarks"));
     expect(r.getByText(/No bookmarks yet/)).toBeTruthy();

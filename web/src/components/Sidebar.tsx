@@ -1,16 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { bookmarkList, type OutlineItem } from "../annotations/outline";
+import { bookmarkList } from "../annotations/outline";
 import { cssColor, isTextMarkup, type Annot } from "../annotations/model";
 import type { ControllerState, DocumentController } from "../controller/documentController";
 import type { PdfDocumentSource, TextRun } from "../pdf/pdfSource";
+import { OutlineTab } from "./OutlineTab";
+import { PagesTab } from "./PagesTab";
+import type { PreviewCache } from "./previewCache";
 import { ANNOT_KIND_LABEL, annotSummary, markupSummary, textUnderQuads } from "./sidebarData";
 
-export type SidebarTab = "bookmarks" | "outline" | "annotations" | "markup";
+export type SidebarTab = "pages" | "bookmarks" | "outline" | "annotations" | "markup";
 
 const TABS: { tab: SidebarTab; label: string; title: string }[] = [
+  { tab: "pages", label: "Pages", title: "Every page as a thumbnail" },
   { tab: "bookmarks", label: "Bookmarks", title: "Bookmarks: the PDF's outline entries, by page. Add, rename, move or delete them." },
-  { tab: "outline", label: "Outline", title: "The PDF's table of contents" },
-  { tab: "annotations", label: "Annotations", title: "Highlights, notes, pen and text boxes saved in the PDF" },
+  { tab: "outline", label: "Outline", title: "The PDF's table of contents. Add, edit, move or delete entries." },
+  { tab: "annotations", label: "Annotations", title: "Highlights, notes, pen, shapes and text boxes saved in the PDF" },
   { tab: "markup", label: "Markup", title: "Pages with Excalidraw markup" },
 ];
 
@@ -20,6 +24,7 @@ interface Props {
   state: ControllerState;
   controller: DocumentController;
   source: PdfDocumentSource;
+  previewCache: PreviewCache;
   currentPage: number;
   /** Scrolls to `page`, optionally to `y` points from its top. */
   onNavigate: (page: number, y?: number) => void;
@@ -28,7 +33,7 @@ interface Props {
 }
 
 /**
- * The document sidebar (Update004): Bookmarks, Outline, Annotations and Excalidraw Markup, one tab at a
+ * The document sidebar (Update004): Pages, Bookmarks, Outline, Annotations and Excalidraw Markup, one tab at a
  * time. Bookmarks and Outline are two views of the PDF's /Outlines tree; edits are saved into the PDF.
  */
 export function Sidebar(p: Props) {
@@ -50,8 +55,9 @@ export function Sidebar(p: Props) {
         ))}
       </div>
       <div className="sidebar-body" role="tabpanel">
+        {p.tab === "pages" && <PagesTab {...p} />}
         {p.tab === "bookmarks" && <BookmarksTab {...p} />}
-        {p.tab === "outline" && <OutlineTab items={p.state.outline} currentPage={p.currentPage} onNavigate={p.onNavigate} />}
+        {p.tab === "outline" && <OutlineTab {...p} />}
         {p.tab === "annotations" && <AnnotationsTab {...p} />}
         {p.tab === "markup" && <MarkupTab {...p} />}
       </div>
@@ -160,48 +166,6 @@ function RenameField({ initial, onDone }: { initial: string; onDone: (title: str
         else if (e.key === "Escape") finish(null);
       }}
     />
-  );
-}
-
-// ---- Outline ---------------------------------------------------------------------------------------------
-
-function OutlineTab({ items, currentPage, onNavigate }: { items: readonly OutlineItem[]; currentPage: number; onNavigate: (page: number) => void }) {
-  if (items.length === 0) return <p className="sidebar-empty">This PDF has no outline.</p>;
-  return (
-    <ul className="sidebar-tree">
-      {items.map((it) => (
-        <OutlineNode key={it.id} item={it} currentPage={currentPage} onNavigate={onNavigate} />
-      ))}
-    </ul>
-  );
-}
-
-function OutlineNode({ item, currentPage, onNavigate }: { item: OutlineItem; currentPage: number; onNavigate: (page: number) => void }) {
-  const [open, setOpen] = useState(item.open);
-  const hasKids = item.children.length > 0;
-  return (
-    <li>
-      <div className={`tree-row${item.page === currentPage ? " current" : ""}`}>
-        {hasKids ? (
-          <button type="button" className="disclosure" aria-label={open ? "Collapse" : "Expand"} aria-expanded={open} onClick={() => setOpen(!open)}>
-            {open ? "▾" : "▸"}
-          </button>
-        ) : (
-          <span className="disclosure" />
-        )}
-        <button type="button" className="row-main" disabled={item.page === null} onClick={() => item.page && onNavigate(item.page)} title={item.title}>
-          <span className="row-title">{item.title || "Untitled"}</span>
-          {item.page !== null && <span className="row-page">{item.page}</span>}
-        </button>
-      </div>
-      {hasKids && open && (
-        <ul>
-          {item.children.map((c) => (
-            <OutlineNode key={c.id} item={c} currentPage={currentPage} onNavigate={onNavigate} />
-          ))}
-        </ul>
-      )}
-    </li>
   );
 }
 

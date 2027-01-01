@@ -29,6 +29,8 @@ final class DocumentModel {
     @ObservationIgnored var onMarkupNeedsFolder: (() -> Void)?
     /// The user clicked or tapped into this document (Update007: the focused pane of a side-by-side pair).
     @ObservationIgnored var onFocus: (() -> Void)?
+    /// Whether this is the document that commands act on.
+    @ObservationIgnored var hasFocus: (() -> Bool)?
 
     @ObservationIgnored private let environment: AppEnvironment
     @ObservationIgnored private let plan: SidecarAccessPlan
@@ -89,6 +91,9 @@ final class DocumentModel {
                 schemeHandler: schemeHandler, transport: transport, navigationDelegate: navigationDelegate, profileCSS: profileCSS,
                 onFocus: { [weak self] in self?.onFocus?() }
             )
+            #if os(iOS)
+            webView.onPencilDoubleTap = { [weak self] in self?.pencilDoubleTapped() }
+            #endif
             webView.onEnterWindow = { [weak self] in
                 guard let self, wantsFocus else { return }
                 focusWebView()
@@ -218,6 +223,12 @@ final class DocumentModel {
         controller?.requestRotate(direction)
     }
 
+    /// View ▸ Split View (Update018): the web core shows the document in two views.
+    func requestSplit(_ action: SplitAction) {
+        guard phase == .ready else { return }
+        controller?.requestSplit(action)
+    }
+
     /// Gives this document's web view the keyboard focus (a tab was chosen in the tab bar, Update007). A document still opening takes it once its page is in the window, so the arrow keys work without a click first (Update014).
     func focusWebView() {
         guard let webView, webView.window != nil else {
@@ -231,6 +242,14 @@ final class DocumentModel {
         if !webView.isFirstResponder { webView.becomeFirstResponder() }
         #endif
     }
+
+    #if os(iOS)
+    /// Apple Pencil double-tap (Update018). Side by side, every web view in the window hears it: only the document with focus answers.
+    private func pencilDoubleTapped() {
+        guard phase == .ready, hasFocus?() ?? true else { return }
+        controller?.pencilDoubleTapped()
+    }
+    #endif
 
     /// The flattened PDF (markup drawn in, native annotations kept) goes to the system print dialog.
     /// Printed from memory: no file is written and the original PDF is never touched.

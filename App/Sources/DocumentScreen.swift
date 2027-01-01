@@ -63,6 +63,7 @@ final class DocumentStore {
             // iOS: Markup needs the PDF's folder; open the folder picker there (no question first). The granted PDF reopens in this tab, straight into Markup.
             model.onMarkupNeedsFolder = { [library] in library.requestImport(.folder, reopening: request.pdfURL, startsMarkup: true) }
             model.onFocus = { [library] in library.tabs.focus(request.id) }
+            model.hasFocus = { [library] in library.tabs.focusedID == request.id }
             model.setProfileCSS(profileCSS)
             models[request.id] = model
             Task { await model.load() }

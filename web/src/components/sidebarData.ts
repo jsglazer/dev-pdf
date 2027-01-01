@@ -16,6 +16,9 @@ export const ANNOT_KIND_LABEL: Record<AnnotKind, string> = {
   note: "Note",
   ink: "Pen",
   freetext: "Text box",
+  line: "Line",
+  rect: "Rectangle",
+  oval: "Oval",
 };
 
 /** Collapses whitespace and cuts `text` to `max` characters with an ellipsis. */

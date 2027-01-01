@@ -12,7 +12,8 @@ public enum BridgeProtocol {
     /// v4 (Update005): `requestPrint` / `printReady` / `printFailed` — printing the marked-up document.
     /// v5 (Update006): `find` — Edit ▸ Find… / Find Next / Find Previous open and step the web core's find bar.
     /// v6 (Update014): `rotate` — View ▸ Rotate Page Right / Left turn the page showing.
-    public static let version = 6
+    /// v7 (Update018): `split` — two views of one document; `pencilDoubleTap` — the Apple Pencil's double-tap.
+    public static let version = 7
     /// Name of the WKScriptMessageHandler the web core posts to.
     public static let handlerName = "pdfMarkupBridge"
     /// JavaScript entry point the native side calls with one JSON string argument.
@@ -48,6 +49,16 @@ public enum WebMode: String, Codable, Sendable {
 public enum RotateDirection: String, Codable, Sendable {
     case right
     case left
+}
+
+/// View ▸ Split View (Update018): two views of the same document.
+public enum SplitAction: String, Codable, Sendable {
+    /// On (in the arrangement used last) or off.
+    case toggle
+    /// Left and right.
+    case columns
+    /// Top and bottom.
+    case rows
 }
 
 /// Edit ▸ Find (Update006): what the `find` message asks the web core's find bar to do.
@@ -87,6 +98,10 @@ public enum NativeToWebMessage: Equatable, Sendable {
     case find(action: FindAction)
     /// Rotate (Update014): turn the page showing; the web core saves it into the PDF.
     case rotate(direction: RotateDirection)
+    /// Split view (Update018): show the document in two views, or in one again.
+    case split(action: SplitAction)
+    /// The Apple Pencil was double-tapped (Update018).
+    case pencilDoubleTap
 }
 
 // MARK: - Web → Native
@@ -165,6 +180,10 @@ extension NativeToWebMessage: Codable {
             self = try .find(action: c.decode(FindAction.self, forKey: .action))
         case "rotate":
             self = try .rotate(direction: c.decode(RotateDirection.self, forKey: .direction))
+        case "split":
+            self = try .split(action: c.decode(SplitAction.self, forKey: .action))
+        case "pencilDoubleTap":
+            self = .pencilDoubleTap
         default:
             throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "unknown message type \(type)")
         }
@@ -215,6 +234,11 @@ extension NativeToWebMessage: Codable {
         case let .rotate(direction):
             try c.encode("rotate", forKey: .type)
             try c.encode(direction, forKey: .direction)
+        case let .split(action):
+            try c.encode("split", forKey: .type)
+            try c.encode(action, forKey: .action)
+        case .pencilDoubleTap:
+            try c.encode("pencilDoubleTap", forKey: .type)
         }
     }
 }

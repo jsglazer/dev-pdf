@@ -21,10 +21,15 @@ export function textLayerOf(page: Element): HTMLElement | null {
   return page.querySelector<HTMLElement>(".annot-layer .textLayer");
 }
 
+const contains = (r: DOMRect, x: number, y: number): boolean => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+
 /** The `.page` element under (or nearest vertically to) a client point. */
 export function pageAt(clientX: number, clientY: number): HTMLElement | null {
   let best: { el: HTMLElement; d: number } | null = null;
-  for (const el of document.querySelectorAll<HTMLElement>(".page[data-page]")) {
+  // Split view (Update018): only the pages of the view under the pointer. Those of the other one reach under it, out of sight.
+  const views = [...document.querySelectorAll<HTMLElement>(".scroller")];
+  const view = views.length > 1 ? views.find((v) => contains(v.getBoundingClientRect(), clientX, clientY)) : null;
+  for (const el of (view ?? document).querySelectorAll<HTMLElement>(".page[data-page]")) {
     const r = el.getBoundingClientRect();
     const dy = clientY < r.top ? r.top - clientY : clientY > r.bottom ? clientY - r.bottom : 0;
     const dx = clientX < r.left ? r.left - clientX : clientX > r.right ? clientX - r.right : 0;

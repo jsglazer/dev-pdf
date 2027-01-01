@@ -103,7 +103,7 @@ describe("ZoomController (D3)", () => {
 
         zc.beginGesture(anchor, scroll);
         const t = zc.updateGesture(factor);
-        expect(t.transform).toMatch(/^scale\(/);
+        expect(t.transform).toMatch(/^translate\(.*\) scale\(/);
         const commit = zc.endGesture();
 
         const after = computeLayout(pageSizes, commit.scale);

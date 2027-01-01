@@ -113,7 +113,9 @@ struct RootView: View {
                 VStack(spacing: 0) {
                     TabBar(library: library)
                     Divider()
-                    HStack(spacing: 0) {
+                    // One layout that changes direction (Update018), so the panes keep their web views.
+                    let panes = tabs.isStacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+                    panes {
                         pane(tabs.mainID)
                         if let side = tabs.sideID {
                             Divider()
@@ -186,7 +188,8 @@ struct RootView: View {
         return DocumentCommandTarget(
             printDocument: { model.requestPrint() },
             find: { model.requestFind($0) },
-            rotate: { model.requestRotate($0) }
+            rotate: { model.requestRotate($0) },
+            split: { model.requestSplit($0) }
         )
     }
 
@@ -195,6 +198,7 @@ struct RootView: View {
         return TabCommandTarget(
             hasTabs: !tabs.isEmpty,
             isSideBySide: tabs.isSideBySide,
+            isStacked: tabs.isStacked,
             sideBySideCandidates: tabs.sideBySideCandidates.map { TabCommandTarget.Item(id: $0.id, name: $0.pdfURL.lastPathComponent) },
             recentFiles: library.recentFiles.map { TabCommandTarget.Recent(url: $0.url, name: $0.displayName) },
             open: { library.requestImport(.pdf) },
@@ -203,6 +207,7 @@ struct RootView: View {
             showFileInfo: { library.infoRequest = library.tabs.focused },
             showSideBySide: { library.tabs.showSideBySide(with: $0) },
             toggleSideBySide: { library.tabs.toggleSideBySide() },
+            toggleStacked: { library.tabs.isStacked.toggle() },
             showAdjacentTab: { library.tabs.showAdjacent($0) }
         )
     }

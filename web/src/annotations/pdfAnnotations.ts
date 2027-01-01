@@ -32,6 +32,7 @@ import {
   FREETEXT_LINE_HEIGHT,
   FREETEXT_PADDING,
   inkBounds,
+  isShape,
   lineStrip,
   freeTextLines,
   turnAnnot,
@@ -52,7 +53,7 @@ import { PdfOutline, type OutlineItem } from "./outline";
  *
  * Display: PDF.js renders a copy with the supported annotations removed (`displayBytes`), and the app
  * draws those itself from the model, so an edit never needs a PDF.js re-render. Annotation types the
- * app does not handle (links, stamps, shapes, form fields…) stay in that copy and PDF.js draws them.
+ * app does not handle (links, stamps, form fields, shapes with arrowheads or dashes…) stay in that copy and PDF.js draws them.
  */
 
 const SUBTYPE_TO_KIND: Record<string, AnnotKind> = {
@@ -62,6 +63,9 @@ const SUBTYPE_TO_KIND: Record<string, AnnotKind> = {
   Text: "note",
   Ink: "ink",
   FreeText: "freetext",
+  Line: "line",
+  Square: "rect",
+  Circle: "oval",
 };
 
 const KIND_TO_SUBTYPE: Record<AnnotKind, string> = {
@@ -71,6 +75,9 @@ const KIND_TO_SUBTYPE: Record<AnnotKind, string> = {
   note: "Text",
   ink: "Ink",
   freetext: "FreeText",
+  line: "Line",
+  rect: "Square",
+  oval: "Circle",
 };
 
 /** Annotation flag bit 2 (Hidden): such annotations are never shown and are left untouched. */
@@ -394,7 +401,9 @@ export class AnnotatedPdf {
   private write(dict: PDFDict, a: Annot, geo: PageGeometry): void {
     const ctx = this.doc.context;
     const toUser = (p: Point) => displayedToUserSpace(p, geo.box, geo.rotation);
-    const userRect = rectToUser(a.rect, geo);
+    // A rectangle's or oval's outline runs half a stroke inside /Rect, as Acrobat draws it.
+    const pad = a.kind === "rect" || a.kind === "oval" ? (a.strokeWidth ?? 1) / 2 : 0;
+    const userRect = rectToUser({ x: a.rect.x - pad, y: a.rect.y - pad, width: a.rect.width + 2 * pad, height: a.rect.height + 2 * pad }, geo);
     dict.set(N("Rect"), ctx.obj(userRect.map(round)));
     dict.set(N("C"), ctx.obj([round(a.color.r), round(a.color.g), round(a.color.b)]));
     dict.set(N("CA"), PDFNumber.of(round(a.opacity)));
@@ -408,6 +417,19 @@ export class AnnotatedPdf {
     if (a.kind === "ink" && a.paths) {
       dict.set(N("InkList"), ctx.obj(a.paths.map((path) => path.flatMap((p) => { const u = toUser(p); return [round(u.x), round(u.y)]; }))));
       dict.set(N("BS"), ctx.obj({ Type: "Border", W: a.strokeWidth ?? 1, S: "S" }));
+    }
+    if (isShape(a.kind)) {
+      dict.set(N("BS"), ctx.obj({ Type: "Border", W: a.strokeWidth ?? 1, S: "S" }));
+      dict.delete(N("RD"));
+      const ends = a.kind === "line" ? a.paths?.[0] : undefined;
+      if (ends) dict.set(N("L"), ctx.obj(ends.flatMap((p) => { const u = toUser(p); return [round(u.x), round(u.y)]; })));
+      if (a.fill) {
+        dict.set(N("IC"), ctx.obj([round(a.fill.r), round(a.fill.g), round(a.fill.b)]));
+        dict.set(N("ca"), PDFNumber.of(round(a.fillOpacity ?? 1))); // PDF 2.0: the opacity of the fill alone
+      } else {
+        dict.delete(N("IC"));
+        dict.delete(N("ca"));
+      }
     }
     if (a.kind === "note") {
       dict.set(N("Name"), N("Comment"));
@@ -425,7 +447,7 @@ export class AnnotatedPdf {
 
     const content = this.appearance(a, geo);
     const resources: Record<string, unknown> = {
-      ExtGState: { GS0: { Type: "ExtGState", CA: round(a.opacity), ca: round(a.opacity), ...(a.kind === "highlight" ? { BM: "Multiply" } : {}) } },
+      ExtGState: { GS0: { Type: "ExtGState", CA: round(a.opacity), ca: round(a.fill ? (a.fillOpacity ?? 1) : a.opacity), ...(a.kind === "highlight" ? { BM: "Multiply" } : {}) } },
     };
     if (a.kind === "freetext") resources.Font = { Helv: this.helvetica().ref };
     const stream = ctx.stream(content, {
@@ -468,6 +490,19 @@ export class AnnotatedPdf {
           ops.push(pts.map((p, i) => `${round(p.x)} ${round(p.y)} ${i === 0 ? "m" : "l"}`).join(" "), "S");
         }
         break;
+      case "line": {
+        const [p, q] = a.paths?.[0] ?? [];
+        if (p && q) ops.push(`${rgb(a.color)} RG`, `${round(a.strokeWidth ?? 1)} w`, "1 J", `${round(p.x)} ${round(p.y)} m ${round(q.x)} ${round(q.y)} l S`);
+        break;
+      }
+      case "rect":
+      case "oval": {
+        const { x, y, width, height } = a.rect;
+        if (a.fill) ops.push(`${rgb(a.fill)} rg`);
+        ops.push(`${rgb(a.color)} RG`, `${round(a.strokeWidth ?? 1)} w`);
+        ops.push(a.kind === "rect" ? `${round(x)} ${round(y)} ${round(width)} ${round(height)} re` : ellipsePath(a.rect), a.fill ? "B" : "S");
+        break;
+      }
       case "note":
         ops.push(...noteIconOps(a.rect, a.color));
         break;
@@ -622,12 +657,51 @@ function readAnnotation(dict: PDFDict, page: number, geo: PageGeometry, ref: PDF
     annot.paths = paths;
     annot.strokeWidth = borderWidth(dict) ?? 1;
     annot.rect = inkBounds(paths, annot.strokeWidth);
+  } else if (isShape(kind)) {
+    const shape = readShape(dict, kind, rectArr as [number, number, number, number], toDisplayed);
+    if (!shape) return null;
+    if (shape.fill) shape.fillOpacity = clamp01(numberOf(dict, "ca") ?? opacity);
+    Object.assign(annot, shape);
   } else if (kind === "freetext") {
     const da = textOf(dict, "DA");
     annot.fontSize = Number(/([\d.]+)\s+Tf/.exec(da)?.[1]) || 12;
     annot.color = daColor(da) ?? { r: 0, g: 0, b: 0 };
   }
   return annot;
+}
+
+/**
+ * A line, rectangle or oval (Update018), or null for one with something the app does not draw (arrowheads, a dashed
+ * or cloudy outline, a caption, no outline): that one stays as it is in the file and PDF.js shows it.
+ */
+function readShape(
+  dict: PDFDict,
+  kind: "line" | "rect" | "oval",
+  [x1, y1, x2, y2]: [number, number, number, number],
+  toDisplayed: (x: number, y: number) => Point,
+): Partial<Annot> | null {
+  const ctx = dict.context;
+  const color = componentsToRGB(numbersOf(dict, "C") ?? []);
+  const strokeWidth = borderWidth(dict) ?? 1;
+  const bs = dict.lookupMaybe(N("BS"), PDFDict);
+  const style = bs?.lookupMaybe(N("S"), PDFName)?.decodeText() ?? "S";
+  const effect = dict.lookupMaybe(N("BE"), PDFDict)?.lookupMaybe(N("S"), PDFName)?.decodeText() ?? "S";
+  const dashes = dict.lookupMaybe(N("Border"), PDFArray)?.size() ?? 0;
+  if (!color || strokeWidth <= 0 || style !== "S" || effect !== "S" || (!bs && dashes > 3)) return null;
+  if (kind === "line") {
+    const ends = dict.lookupMaybe(N("LE"), PDFArray)?.asArray().map((o) => ctx.lookupMaybe(o, PDFName)?.decodeText()) ?? [];
+    const l = numbersOf(dict, "L");
+    const captioned = dict.get(N("Cap"))?.toString() === "true" || (numberOf(dict, "LL") ?? 0) !== 0;
+    if (!l || l.length < 4 || captioned || ends.some((e) => e !== "None")) return null;
+    const paths = [[toDisplayed(l[0]!, l[1]!), toDisplayed(l[2]!, l[3]!)]];
+    return { color, strokeWidth, paths, rect: inkBounds(paths, strokeWidth) };
+  }
+  const [left = 0, top = 0, right = 0, bottom = 0] = numbersOf(dict, "RD") ?? [];
+  const pad = strokeWidth / 2;
+  const a = toDisplayed(Math.min(x1, x2) + left + pad, Math.min(y1, y2) + bottom + pad);
+  const b = toDisplayed(Math.max(x1, x2) - right - pad, Math.max(y1, y2) - top - pad);
+  const fill = componentsToRGB(numbersOf(dict, "IC") ?? []);
+  return { color, strokeWidth, rect: boundsOfPoints([a, b]), ...(fill ? { fill } : {}) };
 }
 
 function numberOf(dict: PDFDict, key: string): number | undefined {
@@ -673,6 +747,9 @@ const DEFAULT_COLORS: Record<AnnotKind, RGB> = {
   note: { r: 1, g: 0.85, b: 0.1 },
   ink: { r: 0, g: 0, b: 0 },
   freetext: { r: 0, g: 0, b: 0 },
+  line: { r: 0, g: 0, b: 0 },
+  rect: { r: 0, g: 0, b: 0 },
+  oval: { r: 0, g: 0, b: 0 },
 };
 
 function colorOf(dict: PDFDict, kind: AnnotKind): RGB {
@@ -711,6 +788,15 @@ function rectToUser(r: Rect, geo: PageGeometry): [number, number, number, number
   ].map((p) => displayedToUserSpace(p, geo.box, geo.rotation));
   const b = boundsOfPoints(pts);
   return [b.x, b.y, b.x + b.width, b.y + b.height];
+}
+
+/** An ellipse filling `r`, as four Bézier curves. */
+function ellipsePath(r: Rect): string {
+  const k = 0.5522848;
+  const [rx, ry] = [r.width / 2, r.height / 2];
+  const [cx, cy] = [r.x + rx, r.y + ry];
+  const at = (x: number, y: number) => `${round(cx + x * rx)} ${round(cy + y * ry)}`;
+  return [`${at(1, 0)} m`, `${at(1, k)} ${at(k, 1)} ${at(0, 1)} c`, `${at(-k, 1)} ${at(-1, k)} ${at(-1, 0)} c`, `${at(-1, -k)} ${at(-k, -1)} ${at(0, -1)} c`, `${at(k, -1)} ${at(1, -k)} ${at(1, 0)} c`, "h"].join(" ");
 }
 
 function noteIconOps(r: Rect, c: RGB): string[] {

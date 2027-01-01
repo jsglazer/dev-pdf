@@ -88,6 +88,11 @@ export class AnnotationStore {
     this.commit(this.list.map((a) => (a.id === id ? { ...a, ...patch } : a)));
   }
 
+  /** Replaces the whole list as one undo step (Update018: merged highlights, the eraser, an area selection). */
+  edit(next: readonly Annot[]): void {
+    if (next !== this.list) this.commit(next);
+  }
+
   /** Turns a page to `rotation`, moving its annotations with `turn`: one undo step, saved into the PDF. */
   rotate(page: number, rotation: PageRotation, turn: (a: Annot) => Annot): void {
     this.commit(

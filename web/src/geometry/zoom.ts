@@ -5,8 +5,9 @@ import type { Point } from "./coords";
  *
  * Native pinch-zoom is disabled in both shells; WebKit gesture events / ctrl+wheel are routed here.
  * During a gesture the controller yields ONE CSS transform for the whole page stack (PDF canvas and markup
- * scale together). On commit it returns the new scale and the scroll offsets that keep the content under
- * the gesture anchor fixed. The layout is fully proportional to scale (gaps are in page points too), so
+ * scale together), for a transform origin of 0 0. The content that was between the fingers stays between them
+ * as they move, and the preview is held inside the document exactly as the committed scroll position will be, so
+ * nothing jumps when the gesture ends (Update018). On commit it returns the new scale and scroll offsets. The layout is fully proportional to scale (gaps are in page points too), so
  * the anchor math is exact. Excalidraw never zooms or pans itself; it is told the committed scale.
  */
 
@@ -23,8 +24,6 @@ export interface ZoomCommit {
 export interface GestureTransform {
   /** Applied to the page stack element during a live pinch. */
   transform: string;
-  /** Transform origin in page-stack content pixels. */
-  transformOrigin: string;
   /** Effective (clamped) scale the user currently sees. */
   previewScale: number;
 }
@@ -36,10 +35,18 @@ export interface ZoomLimits {
 
 export const DEFAULT_ZOOM_LIMITS: ZoomLimits = { min: 0.25, max: 8 };
 
+/** Sizes that limit how far the document can scroll, in px at the scale the gesture starts from. */
+export interface ZoomExtent {
+  content: { width: number; height: number };
+  viewport: { width: number; height: number };
+}
+
 interface ActiveGesture {
   anchor: Point; // in viewport px relative to the scroller's top-left
   scroll: ScrollPosition;
+  extent: ZoomExtent | null;
   factor: number;
+  target: ScrollPosition;
 }
 
 export class ZoomController {
@@ -66,20 +73,29 @@ export class ZoomController {
     return Math.min(this.limits.max, Math.max(this.limits.min, scale));
   }
 
-  beginGesture(anchor: Point, scroll: ScrollPosition): void {
-    this.gesture = { anchor, scroll, factor: 1 };
+  beginGesture(anchor: Point, scroll: ScrollPosition, extent: ZoomExtent | null = null): void {
+    this.gesture = { anchor, scroll, extent, factor: 1, target: scroll };
   }
 
-  /** `factor` is the cumulative pinch scale since beginGesture (WebKit GestureEvent.scale semantics). */
-  updateGesture(factor: number): GestureTransform {
+  /**
+   * `factor` is the cumulative pinch scale since beginGesture (WebKit GestureEvent.scale semantics), `anchor` where the
+   * fingers are now, and `live` the scroller's position now (a scroll that was under way may still be moving it).
+   */
+  updateGesture(factor: number, anchor?: Point, live?: ScrollPosition): GestureTransform {
     const g = this.requireGesture();
     const previewScale = this.clamp(this.committed * factor);
     g.factor = previewScale / this.committed;
-    const ox = g.scroll.left + g.anchor.x;
-    const oy = g.scroll.top + g.anchor.y;
+    const k = g.factor;
+    const to = anchor ?? g.anchor;
+    const from = live ?? g.scroll;
+    const held = (v: number, content: number | undefined, viewport: number | undefined) =>
+      Math.max(0, content === undefined || viewport === undefined ? v : Math.min(v, content * k - viewport));
+    g.target = {
+      left: held((g.scroll.left + g.anchor.x) * k - to.x, g.extent?.content.width, g.extent?.viewport.width),
+      top: held((g.scroll.top + g.anchor.y) * k - to.y, g.extent?.content.height, g.extent?.viewport.height),
+    };
     return {
-      transform: `scale(${round6(g.factor)})`,
-      transformOrigin: `${round6(ox)}px ${round6(oy)}px`,
+      transform: `translate(${round6(from.left - g.target.left)}px, ${round6(from.top - g.target.top)}px) scale(${round6(k)})`,
       previewScale,
     };
   }
@@ -87,7 +103,8 @@ export class ZoomController {
   endGesture(): ZoomCommit {
     const g = this.requireGesture();
     this.gesture = null;
-    return this.zoomTo(this.committed * g.factor, g.anchor, g.scroll);
+    this.committed = this.clamp(this.committed * g.factor);
+    return { scale: this.committed, scroll: g.target };
   }
 
   cancelGesture(): void {

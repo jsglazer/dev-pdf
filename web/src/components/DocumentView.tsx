@@ -1,11 +1,12 @@
-import type { PointerEvent as ReactPointerEvent } from "react";
+import { useState, type PointerEvent as ReactPointerEvent } from "react";
+import type { Quad } from "../annotations/model";
 import { LiveMarkupLayer } from "../excalidraw/adapter";
 import type { EquationRenderer } from "../equations/equation";
 import type { AnnotState, DocumentController, LiveEditorHandle, SelectedRich } from "../controller/documentController";
 import { AnnotationLayer } from "./AnnotationLayer";
 import type { PdfDocumentSource } from "../pdf/pdfSource";
 import type { SidecarElement } from "../sidecar/schema";
-import type { DocumentLayout } from "../virtualization/layout";
+import type { DocumentLayout, PageSlot } from "../virtualization/layout";
 import type { Mode } from "../controller/documentController";
 import { PdfPageCanvas } from "./PdfPageCanvas";
 import { selectWordAt, startTextSelectionDrag } from "./textSelection";
@@ -44,14 +45,13 @@ export interface DocumentViewProps {
   onSelectedRichChange?: (selection: SelectedRich | null) => void;
   onEditRichRequest?: () => void;
   /** Native PDF annotations; absent in tests that only cover Excalidraw markup. */
-  annotations?: { controller: DocumentController; state: AnnotState };
+  annotations?: { controller: DocumentController; state: AnnotState; focused?: boolean };
   /** Find (Update006): the matches to draw, and the current one. */
   search?: SearchHighlights | null;
 }
 
 export function DocumentView(props: DocumentViewProps) {
-  const { layout, range, mode, activePage, previewCache } = props;
-  const zoom = layout.scale;
+  const { layout, range, mode, activePage } = props;
   const livePage = selectLivePage(mode, activePage);
   const slots = range ? layout.slots.slice(range.first - 1, range.last) : [];
 
@@ -61,111 +61,127 @@ export function DocumentView(props: DocumentViewProps) {
       data-testid="page-stack"
       style={{ width: layout.contentWidth, height: layout.contentHeight }}
     >
-      {slots.map((slot) => {
-        const isLive = slot.page === livePage; // guard: only the single selected page may mount Excalidraw
-        const onPointerDown =
-          mode === "markup" && !isLive
-            ? (e: ReactPointerEvent) => {
-                if (e.pointerType === "pen" || e.pointerType === "mouse") props.onActivatePage(slot.page);
-              }
-            : undefined;
-        const sizePt = props.source.pageSizes[slot.page - 1];
-        if (!sizePt) return null;
-        return (
-          <div
-            key={slot.page}
-            className="page"
-            data-page={slot.page}
-            style={{ top: slot.top, left: slot.left, width: slot.width, height: slot.height }}
-            onPointerDown={onPointerDown}
-            onPointerDownCapture={(e) => {
-              // Markup mode: ⌥-drag selects PDF text instead of drawing (Excalidraw never sees the press).
-              if (mode !== "markup" || !e.altKey || e.pointerType === "touch" || e.button !== 0) return;
-              e.stopPropagation();
-              e.preventDefault();
-              startTextSelectionDrag(e.nativeEvent);
-            }}
-            onDoubleClickCapture={(e) => {
-              const ctl = props.annotations?.controller;
-              if (!ctl || (mode !== "reading" && !(mode === "markup" && e.altKey))) return;
-              const r = e.currentTarget.getBoundingClientRect();
-              const at = { x: (e.clientX - r.left) / zoom, y: (e.clientY - r.top) / zoom };
-              const slop = 8 / zoom;
-              const hit = ctl.annotationAt(slot.page, at, slop);
-              if (hit) {
-                // Double-click an annotation (⌥ in Markup): Annotate mode with it selected.
-                e.stopPropagation();
-                e.preventDefault();
-                window.getSelection()?.removeAllRanges();
-                ctl.openAnnotation(hit.id);
-              } else if (mode === "reading" && ctl.markupElementAt(slot.page, at, slop)) {
-                window.getSelection()?.removeAllRanges();
-                ctl.setMode("markup", slot.page); // double-click Excalidraw markup: Markup on that page
-              } else if (mode === "reading") {
-                selectWordAt(e.clientX, e.clientY);
-              }
-            }}
-          >
-            <PdfPageCanvas
-              source={props.source}
-              page={slot.page}
-              sizePt={sizePt}
-              zoom={zoom}
-              devicePixelRatio={props.devicePixelRatio}
-              highlights={
-                props.annotations
-                  ? props.annotations.controller
-                      .annotationsFor(slot.page)
-                      .filter((a) => a.kind === "highlight")
-                      .map((a) => ({ quads: a.quads ?? [], color: a.color, opacity: a.opacity }))
-                  : undefined
-              }
-            />
-            {props.search?.byPage.has(slot.page) && (
-              <SearchLayer
-                rects={props.search.byPage.get(slot.page)!}
-                current={props.search.current?.page === slot.page ? props.search.current.rects : null}
-                width={sizePt.width}
-                height={sizePt.height}
-              />
-            )}
-            {props.annotations && (
-              <AnnotationLayer
-                controller={props.annotations.controller}
-                source={props.source}
-                page={slot.page}
-                sizePt={sizePt}
-                zoom={zoom}
-                mode={mode}
-                annot={props.annotations.state}
-              />
-            )}
-            {isLive ? (
-              <LiveMarkupLayer
-                key={`live-${slot.page}-${props.sceneEpoch}`}
-                page={slot.page}
-                initialElements={props.elementsFor(slot.page)}
-                zoom={zoom}
-                penMode={props.penMode}
-                readOnly={props.readOnly}
-                onElementsChange={props.onElementsChange}
-                equations={props.equations}
-                onLiveEditor={props.onLiveEditor}
-                onSelectedRichChange={props.onSelectedRichChange}
-                onEditRichRequest={props.onEditRichRequest}
-              />
-            ) : (
-              <StaticOverlay
-                page={slot.page}
-                revision={props.revisionFor(slot.page)}
-                elements={props.elementsFor(slot.page)}
-                zoom={zoom}
-                cache={previewCache}
-              />
-            )}
-          </div>
-        );
-      })}
+      {slots.map((slot) => (
+        <PageView
+          key={slot.page}
+          {...props}
+          slot={slot}
+          isLive={slot.page === livePage} // guard: only the single selected page may mount Excalidraw
+          priority={range ? Math.abs(slot.page - (range.first + range.last) / 2) : 0}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** One page with its layers: PDF canvas, find matches, annotations, Excalidraw markup. */
+function PageView(props: DocumentViewProps & { slot: PageSlot; isLive: boolean; priority: number }) {
+  const { slot, isLive, mode, previewCache } = props;
+  const zoom = props.layout.scale;
+  /** A highlight whose end is being dragged (Update018). Kept here, so that only this page is drawn again. */
+  const [marking, setMarking] = useState<{ id: string; quads: readonly Quad[] } | null>(null);
+  const onPointerDown =
+    mode === "markup" && !isLive
+      ? (e: ReactPointerEvent) => {
+          if (e.pointerType === "pen" || e.pointerType === "mouse") props.onActivatePage(slot.page);
+        }
+      : undefined;
+  const sizePt = props.source.pageSizes[slot.page - 1];
+  if (!sizePt) return null;
+  return (
+    <div
+      className="page"
+      data-page={slot.page}
+      style={{ top: slot.top, left: slot.left, width: slot.width, height: slot.height }}
+      onPointerDown={onPointerDown}
+      onPointerDownCapture={(e) => {
+        // Markup mode: ⌥-drag selects PDF text instead of drawing (Excalidraw never sees the press).
+        if (mode !== "markup" || !e.altKey || e.pointerType === "touch" || e.button !== 0) return;
+        e.stopPropagation();
+        e.preventDefault();
+        startTextSelectionDrag(e.nativeEvent);
+      }}
+      onDoubleClickCapture={(e) => {
+        const ctl = props.annotations?.controller;
+        if (!ctl || (mode !== "reading" && !(mode === "markup" && e.altKey))) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        const at = { x: (e.clientX - r.left) / zoom, y: (e.clientY - r.top) / zoom };
+        const slop = 8 / zoom;
+        const hit = ctl.annotationAt(slot.page, at, slop);
+        if (hit) {
+          // Double-click an annotation (⌥ in Markup): Annotate mode with it selected.
+          e.stopPropagation();
+          e.preventDefault();
+          window.getSelection()?.removeAllRanges();
+          ctl.openAnnotation(hit.id);
+        } else if (mode === "reading" && ctl.markupElementAt(slot.page, at, slop)) {
+          window.getSelection()?.removeAllRanges();
+          ctl.setMode("markup", slot.page); // double-click Excalidraw markup: Markup on that page
+        } else if (mode === "reading") {
+          selectWordAt(e.clientX, e.clientY);
+        }
+      }}
+    >
+      <PdfPageCanvas
+        source={props.source}
+        page={slot.page}
+        sizePt={sizePt}
+        zoom={zoom}
+        devicePixelRatio={props.devicePixelRatio}
+        priority={props.priority}
+        highlights={
+          props.annotations
+            ? props.annotations.controller
+                .annotationsFor(slot.page)
+                .filter((a) => a.kind === "highlight")
+                .map((a) => ({ quads: (marking?.id === a.id ? marking.quads : a.quads) ?? [], color: a.color, opacity: a.opacity }))
+            : undefined
+        }
+      />
+      {props.search?.byPage.has(slot.page) && (
+        <SearchLayer
+          rects={props.search.byPage.get(slot.page)!}
+          current={props.search.current?.page === slot.page ? props.search.current.rects : null}
+          width={sizePt.width}
+          height={sizePt.height}
+        />
+      )}
+      {props.annotations && (
+        <AnnotationLayer
+          controller={props.annotations.controller}
+          source={props.source}
+          page={slot.page}
+          sizePt={sizePt}
+          zoom={zoom}
+          mode={mode}
+          annot={props.annotations.state}
+          focused={props.annotations.focused}
+          onMarkPreview={setMarking}
+        />
+      )}
+      {isLive ? (
+        <LiveMarkupLayer
+          key={`live-${slot.page}-${props.sceneEpoch}`}
+          page={slot.page}
+          initialElements={props.elementsFor(slot.page)}
+          zoom={zoom}
+          penMode={props.penMode}
+          readOnly={props.readOnly}
+          onElementsChange={props.onElementsChange}
+          equations={props.equations}
+          onLiveEditor={props.onLiveEditor}
+          onSelectedRichChange={props.onSelectedRichChange}
+          onEditRichRequest={props.onEditRichRequest}
+        />
+      ) : (
+        <StaticOverlay
+          page={slot.page}
+          revision={props.revisionFor(slot.page)}
+          elements={props.elementsFor(slot.page)}
+          zoom={zoom}
+          cache={previewCache}
+        />
+      )}
     </div>
   );
 }

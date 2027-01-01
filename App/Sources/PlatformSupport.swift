@@ -191,6 +191,8 @@ struct DocumentCommandTarget {
     let find: @MainActor (FindAction) -> Void
     /// Rotate (Update014): turn the page showing.
     let rotate: @MainActor (RotateDirection) -> Void
+    /// Split view (Update018): the document in two views, or in one again.
+    let split: @MainActor (SplitAction) -> Void
 }
 
 struct DocumentCommandTargetKey: FocusedValueKey {
@@ -232,6 +234,15 @@ struct DocumentCommands: Commands {
             Button("Rotate Page Left") { target?.rotate(.left) }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(target == nil)
+            Divider()
+            Button("Split View") { target?.split(.toggle) }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(target == nil)
+            Menu("Split View Arrangement") {
+                Button("Left and Right") { target?.split(.columns) }
+                Button("Top and Bottom") { target?.split(.rows) }
+            }
+            .disabled(target == nil)
             Divider()
         }
         CommandGroup(replacing: .textEditing) {

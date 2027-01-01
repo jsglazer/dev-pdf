@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { DocumentController } from "../controller/documentController";
 import type { Scheduler } from "../sidecar/sceneStore";
 import { DocumentScroller, type ZoomKind } from "./DocumentScroller";
@@ -15,11 +15,31 @@ import { isTextMarkup, type Quad, type RGB } from "../annotations/model";
 import { navKey } from "./pageNav";
 import { pdfTextSelection, pointInRange, selectionQuads, usesNativeHandles } from "./textSelection";
 import { Sidebar, type SidebarTab } from "./Sidebar";
+import { SplitHandle } from "./SplitHandle";
 import { FindBar, searchHighlights, useFind } from "./FindBar";
 import { copyPlainText, unwrappedSelectionText } from "./unwrapCopy";
 
 /** Below this window width the sidebar floats over the document and closes after a jump (iPhone). */
 const NARROW_PX = 640;
+
+/** The sidebar's width (Update018), in px: to start with, and how far it can be dragged. */
+const SIDEBAR_WIDTH = 300;
+const SIDEBAR_MIN = 180;
+const SIDEBAR_MAX = 640;
+
+/** Split view (Update018): left and right, or top and bottom. */
+type SplitLayout = "columns" | "rows";
+
+/** What one view of the document was last asked to do; `nonce` tells repeats apart. */
+interface ViewCommands {
+  zoom: { kind: ZoomKind; nonce: number } | null;
+  navigate: { page: number; y?: number; end?: boolean; nonce: number } | null;
+  /** ↑ / ↓ (Update011): the scroller scrolls, or jumps a page in Fit Page. */
+  arrow: { direction: 1 | -1; nonce: number } | null;
+}
+
+const NO_COMMANDS: ViewCommands = { zoom: null, navigate: null, arrow: null };
+type Without<T> = T extends null ? never : Omit<T, "nonce">;
 
 interface TextMenu {
   x: number;
@@ -37,14 +57,32 @@ interface Props {
 
 export function App({ controller, scheduler, renderPreview, equations }: Props) {
   const state = useSyncExternalStore(controller.subscribe, controller.getState);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [zoomCommand, setZoomCommand] = useState<{ kind: ZoomKind; nonce: number } | null>(null);
+  /** Split view (Update018): null for one view. The toolbar, the keys and the sidebar act on the view with focus. */
+  const [split, setSplit] = useState<SplitLayout | null>(null);
+  const lastSplit = useRef<SplitLayout>("columns");
+  const [splitRatio, setSplitRatio] = useState(0.5);
+  const [focusedView, setFocusedView] = useState<0 | 1>(0);
+  const [viewPages, setViewPages] = useState<readonly [number, number]>([1, 1]);
+  const currentPage = viewPages[focusedView];
+  const setViewPage = useMemo(
+    () => ([0, 1] as const).map((v) => (page: number) => setViewPages((p) => (p[v] === page ? p : v === 0 ? [page, p[1]] : [p[0], page]))),
+    [],
+  );
+  const [commands, setCommands] = useState<readonly [ViewCommands, ViewCommands]>([NO_COMMANDS, NO_COMMANDS]);
+  const command = useCallback(
+    <K extends keyof ViewCommands>(kind: K, value: Without<ViewCommands[K]>, view = focusedView) =>
+      setCommands((all) => {
+        const next = { ...all[view], [kind]: { ...value, nonce: (all[view][kind]?.nonce ?? 0) + 1 } };
+        return view === 0 ? [next, all[1]] : [all[0], next];
+      }),
+    [focusedView],
+  );
+  const viewsRef = useRef<HTMLDivElement | null>(null);
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_WIDTH);
   const [richDialog, setRichDialog] = useState<{ kind: RichKind; source: string; editId: string | null } | null>(null);
-  const [navigateTo, setNavigateTo] = useState<{ page: number; y?: number; end?: boolean; nonce: number } | null>(null);
-  /** ↑ / ↓ (Update011): the scroller scrolls, or jumps a page in Fit Page. */
-  const [arrowCommand, setArrowCommand] = useState<{ direction: 1 | -1; nonce: number } | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("bookmarks");
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("pages");
   const [renameRequest, setRenameRequest] = useState<{ id: string; nonce: number } | null>(null);
   const [textMenu, setTextMenu] = useState<TextMenu | null>(null);
   /** PDF text is selected (Update009): the Annotate colour swatches then mark it. */
@@ -54,8 +92,29 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
   const previewCache = useMemo(() => new PreviewCache(renderPreview), [renderPreview, source]);
 
   useEffect(() => {
-    setCurrentPage(1);
+    setViewPages([1, 1]);
+    setSplit(null);
+    setFocusedView(0);
   }, [source]);
+
+  /** Shows the document in two views, or (null) in the one with focus. */
+  const showSplit = (next: SplitLayout | null) => {
+    if (next === split) return;
+    if (next) lastSplit.current = next;
+    else if (focusedView === 1) {
+      command("navigate", { page: viewPages[1] }, 0);
+      setFocusedView(0);
+    }
+    setSplit(next);
+  };
+
+  /** A press in a view gives it the focus. A text box being typed in the other view is finished first. */
+  const focusView = (view: 0 | 1) => {
+    if (view === focusedView) return;
+    const field = document.activeElement;
+    if (field instanceof HTMLElement && viewsRef.current?.contains(field)) field.blur();
+    setFocusedView(view);
+  };
 
   // Double-click / Enter on a selected equation or note opens it for editing.
   const { richEditRequest, selectedRich } = state;
@@ -161,9 +220,9 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
   const goTo = useCallback(
     (page: number, y?: number) => {
       const clamped = Math.min(Math.max(1, Math.round(page)), state.pageSizes.length || 1);
-      setNavigateTo((prev) => ({ page: clamped, y, nonce: (prev?.nonce ?? 0) + 1 }));
+      command("navigate", { page: clamped, y });
     },
-    [state.pageSizes.length],
+    [state.pageSizes.length, command],
   );
 
   // Update009: Home / ⌘↑ go to the top of the file, End / ⌘↓ to the end, ⌥↑ / ⌥↓ one page up / down. Update011: ← / → one page, ↑ / ↓ scroll (a page at a time in Fit Page). Capture phase, so the live Excalidraw editor never takes them, except plain arrows while it needs them (a selected element); fields and dialogs keep their keys.
@@ -179,14 +238,14 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
       if (plainArrow && controller.editorUsesArrowKeys()) return;
       e.preventDefault();
       e.stopPropagation();
-      if (nav === "up" || nav === "down") setArrowCommand((prev) => ({ direction: nav === "down" ? 1 : -1, nonce: (prev?.nonce ?? 0) + 1 }));
+      if (nav === "up" || nav === "down") command("arrow", { direction: nav === "down" ? 1 : -1 });
       else if (nav === "top") goTo(1);
-      else if (nav === "end") setNavigateTo((prev) => ({ page: pageCount || 1, end: true, nonce: (prev?.nonce ?? 0) + 1 }));
+      else if (nav === "end") command("navigate", { page: pageCount || 1, end: true });
       else goTo(currentPage + (nav === "nextPage" ? 1 : -1));
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [dialogOpen, goTo, currentPage, pageCount, controller]);
+  }, [dialogOpen, goTo, command, currentPage, pageCount, controller]);
 
   // Update009: track whether PDF text is selected, so the Annotate colours can mark it.
   useEffect(() => {
@@ -241,7 +300,7 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
   const find = useFind(source, currentPage, goTo);
   const highlights = useMemo(() => searchHighlights(find.state), [find.state]);
   const { openBar: openFind, next: findNext, previous: findPrevious } = find;
-  /** When the keyboard last ran each find action: the same action from the native menu right after is a repeat. */
+  /** When the keyboard last ran each find action (or the split view): the same action from the native menu right after is a repeat. */
   const lastFindKey = useMemo(() => new Map<string, number>(), []);
 
   // ⌘P: print the document with its markup and annotations (Update005); ⌘F / ⌘G / ⇧⌘G: find (Update006).
@@ -291,6 +350,33 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
     setTimeout(turn, 50);
   }, [rotateRequest?.nonce]);
 
+  // ⇧⌘S (Update018) opens and closes the split view. Capture phase: in Markup it is also Excalidraw's shortcut for saving a file.
+  const toggleSplit = () => showSplit(split ? null : lastSplit.current);
+  const latestToggle = useRef(toggleSplit);
+  latestToggle.current = toggleSplit;
+  const ready = state.phase === "ready";
+  useEffect(() => {
+    if (!ready) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey || e.code !== "KeyS") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      lastFindKey.set("split", Date.now());
+      latestToggle.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [ready, lastFindKey]);
+
+  // View ▸ Split View, from the native menu.
+  const { splitRequest } = state;
+  useEffect(() => {
+    if (!splitRequest) return;
+    if (splitRequest.action !== "toggle") showSplit(splitRequest.action);
+    else if (Date.now() - (lastFindKey.get("split") ?? 0) > 300) toggleSplit(); // otherwise the key already did it
+  }, [splitRequest?.nonce]);
+
   const sidebarNavigate = useCallback(
     (page: number, y?: number) => {
       goTo(page, y);
@@ -324,7 +410,10 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
         onToggleAnnotate={() => controller.setMode(state.mode === "annotate" ? "reading" : "annotate", null)}
         annotateDisabledReason={state.annot.available ? null : (state.annot.unavailableReason ?? "Annotations are not available for this PDF.")}
         onGoTo={goTo}
-        onZoom={(kind) => setZoomCommand((prev) => ({ kind, nonce: (prev?.nonce ?? 0) + 1 }))}
+        onZoom={(kind) => command("zoom", { kind })}
+        split={split}
+        onSplit={toggleSplit}
+        onTurnSplit={() => showSplit(split === "columns" ? "rows" : "columns")}
         onExport={() => void controller.exportFlattened()}
         onPrint={() => void controller.print()}
         rich={
@@ -340,11 +429,14 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
       {state.mode === "annotate" && (
         <AnnotationToolbar
           annot={state.annot}
-          selectedKind={state.annot.selectedId ? (controller.annotation(state.annot.selectedId)?.kind ?? null) : null}
+          selected={(state.annot.area?.items.map((it) => it.id) ?? [state.annot.selectedId ?? ""]).flatMap((id) => controller.annotation(id) ?? [])}
           onTool={controller.setAnnotTool}
           textSelected={textSelected}
           onColor={onAnnotColor}
-          onInkWidth={controller.setInkWidth}
+          onWidth={controller.setStrokeWidth}
+          onColorTarget={controller.setColorTarget}
+          onFill={controller.setShapeFill}
+          onFillOpacity={controller.setShapeFillOpacity}
           onTextSize={controller.setTextSize}
           onUndo={controller.undoAnnot}
           onRedo={controller.redoAnnot}
@@ -422,7 +514,7 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
       {state.readOnly && (
         <div className="banner">This markup was saved by a newer version of the app and is read-only here.</div>
       )}
-      <div className="workspace">
+      <div className="workspace" ref={workspaceRef} style={{ ["--sidebar-width" as string]: `${sidebarWidth}px` }}>
         {sidebarOpen && (
           <Sidebar
             tab={sidebarTab}
@@ -430,31 +522,69 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
             state={state}
             controller={controller}
             source={source}
+            previewCache={previewCache}
             currentPage={currentPage}
             onNavigate={sidebarNavigate}
             renameRequest={renameRequest}
           />
         )}
-        <DocumentScroller
-          controller={controller}
-          source={source}
-          platform={state.platform}
-          nativeSelection={textSelected && usesNativeHandles(state.platform, state.annot.tool)}
-          mode={state.mode}
-          activePage={state.activePage}
-          readOnly={state.readOnly}
-          sceneEpoch={state.sceneEpoch}
-          previewCache={previewCache}
-          scheduler={scheduler}
-          zoomCommand={zoomCommand}
-          navigateTo={navigateTo}
-          turned={state.turned}
-          arrowCommand={arrowCommand}
-          onCurrentPageChange={setCurrentPage}
-          equations={equations}
-          annot={state.annot}
-          search={highlights}
-        />
+        {sidebarOpen && (
+          <SplitHandle
+            axis="x"
+            label="Sidebar width"
+            onDrag={(x) => {
+              const box = workspaceRef.current?.getBoundingClientRect();
+              if (box) setSidebarWidth(Math.round(Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, box.width * 0.7, x - box.left))));
+            }}
+          />
+        )}
+        <div className={`views${split ? ` ${split}` : ""}`} ref={viewsRef}>
+          {(split ? ([0, 1] as const) : ([0] as const)).flatMap((view) => [
+            view === 1 && (
+              <SplitHandle
+                key="handle"
+                axis={split === "rows" ? "y" : "x"}
+                label="Size of the two views"
+                onDrag={(at) => {
+                  const box = viewsRef.current?.getBoundingClientRect();
+                  if (!box) return;
+                  const ratio = split === "rows" ? (at - box.top) / box.height : (at - box.left) / box.width;
+                  setSplitRatio(Math.max(0.15, Math.min(0.85, ratio)));
+                }}
+              />
+            ),
+            <div
+              key={view}
+              className={`view${split && view === focusedView ? " focused" : ""}`}
+              style={split ? { flexGrow: view === 0 ? splitRatio : 1 - splitRatio } : undefined}
+              onPointerDownCapture={() => focusView(view)}
+            >
+              <DocumentScroller
+                controller={controller}
+                source={source}
+                platform={state.platform}
+                nativeSelection={textSelected && usesNativeHandles(state.platform, state.annot.tool)}
+                mode={state.mode}
+                activePage={state.activePage}
+                readOnly={state.readOnly}
+                sceneEpoch={state.sceneEpoch}
+                previewCache={previewCache}
+                scheduler={scheduler}
+                zoomCommand={commands[view].zoom}
+                navigateTo={commands[view].navigate}
+                turned={state.turned}
+                arrowCommand={commands[view].arrow}
+                onCurrentPageChange={setViewPage[view]!}
+                equations={equations}
+                annot={state.annot}
+                search={highlights}
+                focused={view === focusedView}
+                initialPage={view === 1 ? viewPages[0] : 1}
+                refitKey={split ?? "one"}
+              />
+            </div>,
+          ])}
+        </div>
       </div>
       <StatusBar page={currentPage} pageCount={state.pageSizes.length} pageLabels={source.pageLabels ?? null} mode={state.mode} readOnly={state.readOnly} />
     </div>

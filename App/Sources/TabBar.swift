@@ -106,6 +106,7 @@ private struct TabItem: View {
                 }
             }
             if tabs.isSideBySide {
+                Button(tabs.isStacked ? "Arrange Left and Right" : "Arrange Top and Bottom") { library.tabs.isStacked.toggle() }
                 Button("Show One Document") { library.tabs.showSinglePane() }
             }
             Divider()
@@ -176,6 +177,8 @@ struct TabCommandTarget {
 
     let hasTabs: Bool
     let isSideBySide: Bool
+    /// The two documents are one above the other (Update018).
+    let isStacked: Bool
     let sideBySideCandidates: [Item]
     let recentFiles: [Recent]
     let open: @MainActor () -> Void
@@ -184,6 +187,7 @@ struct TabCommandTarget {
     let showFileInfo: @MainActor () -> Void
     let showSideBySide: @MainActor (UUID) -> Void
     let toggleSideBySide: @MainActor () -> Void
+    let toggleStacked: @MainActor () -> Void
     let showAdjacentTab: @MainActor (Int) -> Void
 }
 
@@ -237,6 +241,8 @@ struct TabCommands: Commands {
                 }
             }
             .disabled(target?.sideBySideCandidates.isEmpty ?? true)
+            Button(target?.isStacked == true ? "Arrange Documents Left and Right" : "Arrange Documents Top and Bottom") { target?.toggleStacked() }
+                .disabled(target?.isSideBySide != true)
             Button("Show Next Tab") { target?.showAdjacentTab(1) }
                 .keyboardShortcut(.tab, modifiers: .control)
                 .disabled(target?.hasTabs != true)

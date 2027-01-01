@@ -53,14 +53,31 @@ body { overscroll-behavior: none; -webkit-user-select: none; user-select: none; 
 .page-label { margin-left: 4px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* Sidebar (Update004): Bookmarks / Outline / Annotations / Markup to the left of the document. */
 .workspace { flex: 1; display: flex; min-height: 0; position: relative; }
-.sidebar { width: 270px; flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--bar); border-right: 1px solid var(--border); font-size: 13px; }
-.sidebar-tabs { display: flex; gap: 2px; padding: 6px; border-bottom: 1px solid var(--border); }
-.sidebar-tabs button { flex: 1; min-width: 0; font: inherit; font-size: 12px; padding: 4px 2px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar { width: var(--sidebar-width, 300px); max-width: 70%; flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--bar); border-right: 1px solid var(--border); font-size: 13px; }
+.sidebar-tabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 6px; border-bottom: 1px solid var(--border); }
+.sidebar-tabs button { flex: 1 1 auto; min-width: 0; font: inherit; font-size: 11px; padding: 4px 3px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sidebar-tabs button.active { background: var(--accent); color: var(--on-accent); }
 .sidebar-body { flex: 1; overflow: auto; padding: 6px 0; -webkit-overflow-scrolling: touch; }
 .sidebar-actions { padding: 0 8px 6px; }
 .sidebar-actions button { width: 100%; font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: inherit; }
 .sidebar-actions button:disabled, .row-tools button:disabled, .row-main:disabled { opacity: 0.45; }
+/* Outline editing (Update018): one strip of buttons for the chosen entry. */
+.outline-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.outline-actions button { width: auto; flex: 1 1 auto; padding: 4px 6px; white-space: nowrap; }
+.outline-edit { display: flex; flex: 1 1 100%; gap: 4px; }
+.tree-row.chosen { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.entry-form { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.entry-page { display: flex; align-items: center; gap: 6px; padding: 0 2px 4px; color: var(--muted); }
+.entry-page label { display: flex; align-items: center; gap: 4px; }
+.entry-page .rename-field { width: 3.5em; flex: none; }
+.entry-page button { font: inherit; padding: 3px 7px; border-radius: 5px; border: 1px solid var(--border); background: transparent; color: var(--fg); white-space: nowrap; }
+/* Pages tab (Update018) */
+.thumbs { position: relative; margin: -6px 0; }
+.thumb { position: absolute; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; padding: 0; border: 0; background: transparent; color: var(--muted); font: 11px var(--ui-font); font-variant-numeric: tabular-nums; }
+.thumb-page { position: relative; display: block; width: 100%; flex: none; overflow: hidden; background: white; box-shadow: var(--page-shadow); }
+.thumb-label { flex: 1; width: 100%; display: flex; align-items: center; justify-content: center; }
+.thumb.current { color: var(--fg); font-weight: 600; }
+.thumb.current .thumb-page { outline: 3px solid var(--accent); outline-offset: 1px; }
 .sidebar-note, .sidebar-empty { margin: 6px 12px; color: var(--muted); line-height: 1.4; }
 .sidebar-heading { margin: 10px 12px 2px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .sidebar-list, .sidebar-tree, .sidebar-tree ul { list-style: none; margin: 0; padding: 0; }
@@ -83,10 +100,25 @@ body { overscroll-behavior: none; -webkit-user-select: none; user-select: none; 
 .disclosure { flex: none; width: 18px; font: inherit; font-size: 10px; padding: 0; border: 0; background: transparent; color: var(--muted); text-align: center; }
 .rename-field { flex: 1; min-width: 0; margin: 2px; font: inherit; padding: 4px 6px; border-radius: 5px; border: 1px solid var(--accent); background: var(--field-bg); color: inherit; -webkit-user-select: text; user-select: text; }
 @media (max-width: 640px) {
-  .sidebar { position: absolute; z-index: 50; inset: 0 auto 0 0; width: min(85vw, 320px); box-shadow: var(--dialog-shadow); }
+  .sidebar { position: absolute; z-index: 50; inset: 0 auto 0 0; width: min(85vw, 320px); max-width: none; box-shadow: var(--dialog-shadow); }
+  .sidebar + .split-handle { display: none; }
 }
-.scroller { flex: 1; overflow: auto; position: relative; -webkit-overflow-scrolling: touch; }
+/* Bars dragged to resize the sidebar and the split view (Update018): 1 px to see, more to grab. */
+.split-handle { position: relative; flex: none; z-index: 3; background: var(--border); touch-action: none; }
+.split-handle.x { width: 1px; cursor: col-resize; }
+.split-handle.y { height: 1px; cursor: row-resize; }
+.split-handle::after { content: ""; position: absolute; }
+.split-handle.x::after { inset: 0 -6px; }
+.split-handle.y::after { inset: -6px 0; }
+.split-handle:hover, .split-handle:active { background: var(--accent); }
+/* Split view (Update018): one or two views of the document. */
+.views { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.views.rows { flex-direction: column; }
+.view { position: relative; flex: 1 1 0; min-width: 0; min-height: 0; display: flex; }
+.view.focused::before { content: ""; position: absolute; z-index: 2; inset: 0 0 auto 0; height: 2px; background: var(--accent); pointer-events: none; }
+.scroller { flex: 1; min-width: 0; overflow: auto; position: relative; -webkit-overflow-scrolling: touch; }
 .page-stack { position: relative; transform-origin: 0 0; will-change: transform; }
+.scroller.ios { overscroll-behavior: contain; }
 .page { position: absolute; background: white; box-shadow: var(--page-shadow); overflow: hidden; }
 .pdf-canvas { position: absolute; inset: 0; width: 100%; height: 100%; filter: var(--page-filter); }
 .markup-static { position: absolute; pointer-events: none; }
@@ -95,22 +127,32 @@ body { overscroll-behavior: none; -webkit-user-select: none; user-select: none; 
 /* D4: the drawing surface never lets the browser handle touches; fingers are forwarded to the scroller. */
 .markup-live, .markup-live canvas { touch-action: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .mode-markup .page-stack, .mode-annotate .page-stack { touch-action: none; }
+/* iPad and iPhone (Update018): fingers scroll natively in every mode. DocumentScroller cancels the touches that belong to a tool or the Pencil. */
+.ios.mode-markup .page-stack, .ios.mode-annotate .page-stack, .ios .annot-input, .ios .markup-live, .ios .markup-live canvas { touch-action: pan-x pan-y !important; }
 /* Native PDF annotations (Update002): drawn above the PDF canvas, below the Excalidraw layers. */
 .annot-layer { position: absolute; inset: 0; pointer-events: none; }
 .annot-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; filter: var(--page-filter); }
 .annot-freetext { font-family: Helvetica, Arial, sans-serif; white-space: pre; }
 .annot-resize-handle { fill: var(--accent); stroke: white; stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.annot-mark-edge { stroke: var(--accent); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.annot-selection.area { fill: color-mix(in srgb, var(--accent) 6%, transparent); }
+.annot-marquee { fill: color-mix(in srgb, var(--accent) 12%, transparent); stroke: var(--accent); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.annot-eraser { fill: rgba(255, 255, 255, 0.6); stroke: #555; stroke-width: 1px; vector-effect: non-scaling-stroke; }
 /* A text box edited in place (Update003): Helvetica like the box itself, wrapped at the box width. */
 .annot-inline-text { position: absolute; box-sizing: border-box; margin: 0; border: 0; outline: 1px dashed var(--accent); outline-offset: 0; border-radius: 2px; background: rgba(255, 255, 255, 0.85); font-family: Helvetica, Arial, sans-serif; white-space: pre-wrap; overflow-wrap: break-word; overflow: hidden; resize: none; pointer-events: auto; -webkit-user-select: text; user-select: text; touch-action: auto; z-index: 2; }
 .annot-selection { fill: none; stroke: var(--accent); stroke-width: 1.5px; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; }
 .annot-input { position: absolute; inset: 0; pointer-events: auto; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .annot-input.tool-highlight, .annot-input.tool-underline, .annot-input.tool-strikeout, .annot-input.tool-freetext { cursor: text; }
-.annot-input.tool-ink, .annot-input.tool-note { cursor: crosshair; }
+.annot-input.tool-ink, .annot-input.tool-note, .annot-input.tool-eraser, .annot-input.tool-area, .annot-input.tool-line, .annot-input.tool-rect, .annot-input.tool-oval, .annot-input.tool-circle { cursor: crosshair; }
 .annot-toolbar { border-top: 0; padding-top: 4px; padding-bottom: 4px; }
 .annot-sep { width: 8px; }
 .toolbar button.swatch { width: 22px; height: 22px; padding: 0; border-radius: 50%; background: var(--swatch); border: 2px solid var(--border); }
 .toolbar button.swatch.active { border-color: var(--fg); box-shadow: 0 0 0 2px var(--accent); }
-.toolbar button:disabled { opacity: 0.45; }
+.toolbar button.swatch.none { background: linear-gradient(to top right, white 45%, #d33 45%, #d33 55%, white 55%); }
+.annot-target { display: inline-flex; }
+.toolbar .annot-target button:first-child { border-radius: 6px 0 0 6px; }
+.toolbar .annot-target button:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
+.toolbar button:disabled, .toolbar select:disabled { opacity: 0.45; }
 .annot-text-input { font: 15px var(--ui-font); min-height: 90px; }
 /* PDF.js text layer (from pdfjs-dist/web/pdf_viewer.css, trimmed): invisible text runs used for text selection and copy, and to find which characters a highlight / underline / strike-out drag covers. The zoom comes in through --total-scale-factor on the element. It takes pointer events only in Reading mode (.selectable). */
 .annot-layer .textLayer { position: absolute; inset: 0; overflow: clip; pointer-events: none; line-height: 1; text-align: initial; -webkit-text-size-adjust: none; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; --scale-round-x: 1px; --scale-round-y: 1px; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }

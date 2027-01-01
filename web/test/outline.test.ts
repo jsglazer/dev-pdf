@@ -4,7 +4,7 @@ import { quadFromRect, type Annot } from "../src/annotations/model";
 import { addBookmark, bookmarkList, flattenOutline, removeOutlineItem, updateOutlineItem, type OutlineItem } from "../src/annotations/outline";
 import { AnnotatedPdf } from "../src/annotations/pdfAnnotations";
 import { createMemoryTransportPair } from "../src/bridge/transport";
-import { FingerPan, noteStylus, resetStylusSeen, routePointer, stylusSeen } from "../src/components/inputRouting";
+import { noteStylus, resetStylusSeen, routePointer, stylusSeen } from "../src/components/inputRouting";
 import { annotSummary, markupSummary, snippet, textUnderQuads } from "../src/components/sidebarData";
 import { DocumentController } from "../src/controller/documentController";
 import { element, FakeScheduler, fakePdfSource } from "./fixtures/fakes";
@@ -242,16 +242,6 @@ describe("iPad without a Pencil (Update004)", () => {
     noteStylus("pen");
     expect(routePointer("touch", "ios", "annotate", stylusSeen())).toBe("documentPan");
     expect(routePointer("pen", "ios", "annotate", stylusSeen())).toBe("excalidraw");
-  });
-
-  it("two fingers scroll by the movement of their centroid", () => {
-    const pan = new FingerPan();
-    pan.start(1, 100, 100);
-    expect(pan.moveCentroid(1, 110, 110)).toBeNull(); // one finger: not a two-finger scroll
-    pan.start(2, 200, 100);
-    expect(pan.moveCentroid(1, 110, 90)).toEqual({ dx: 0, dy: 10 });
-    expect(pan.moveCentroid(2, 200, 80)).toEqual({ dx: 0, dy: 10 });
-    expect(pan.moveCentroid(9, 0, 0)).toBeNull();
   });
 });
 

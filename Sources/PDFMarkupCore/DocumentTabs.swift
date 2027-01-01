@@ -14,6 +14,8 @@ public struct DocumentTabs: Equatable {
     public private(set) var mainID: UUID?
     /// The tab in the side (right) pane, or nil when one document fills the window.
     public private(set) var sideID: UUID?
+    /// Side by side with the second document below the first instead of to its right (Update018).
+    public var isStacked = false
     /// The pane that has focus: menu commands and ⌘W act on its tab.
     public private(set) var focusedPane: Pane = .main
     /// Tab ids, most recently focused first.

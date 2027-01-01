@@ -10,8 +10,8 @@
  */
 
 /** v2 (Update002): savePdf / pdfSaveResult. v3 (Update003): markupAccess, enterMarkup, requestMarkupGrant, modeChanged. */
-/** v4 (Update005): requestPrint / printReady / printFailed. v5 (Update006): find. v6 (Update014): rotate. */
-export const BRIDGE_PROTOCOL_VERSION = 6;
+/** v4 (Update005): requestPrint / printReady / printFailed. v5 (Update006): find. v6 (Update014): rotate. v7 (Update018): split, pencilDoubleTap. */
+export const BRIDGE_PROTOCOL_VERSION = 7;
 
 /** Where the sidecar lives: always next to the PDF since 1.0.11 (the on-device "fallback" store was removed). */
 export type StorageMode = "sibling";
@@ -75,6 +75,18 @@ export interface RotateMessage {
   direction: RotateDirection;
 }
 
+/** Split view (Update018): two views of this document. `columns`: left and right; `rows`: top and bottom; `toggle`: on or off. */
+export type SplitAction = "toggle" | "columns" | "rows";
+export interface SplitMessage {
+  type: "split";
+  action: SplitAction;
+}
+
+/** The Apple Pencil's side was double-tapped (Update018). */
+export interface PencilDoubleTapMessage {
+  type: "pencilDoubleTap";
+}
+
 /** Answer to savePdf: the coordinated write of the annotated PDF over the original file. */
 export interface PdfSaveResultMessage {
   type: "pdfSaveResult";
@@ -110,6 +122,8 @@ export type NativeToWebMessage =
   | RequestPrintMessage
   | FindMessage
   | RotateMessage
+  | SplitMessage
+  | PencilDoubleTapMessage
   | PdfSaveResultMessage;
 
 // ---- Web → Native -------------------------------------------------------------------------------
@@ -267,6 +281,11 @@ export function decodeNativeMessage(raw: unknown): NativeToWebMessage {
     case "rotate":
       if (m.direction === "right" || m.direction === "left") return { type: "rotate", direction: m.direction };
       break;
+    case "split":
+      if (m.action === "toggle" || m.action === "columns" || m.action === "rows") return { type: "split", action: m.action };
+      break;
+    case "pencilDoubleTap":
+      return { type: "pencilDoubleTap" };
     case "markupAccess":
       if (typeof m.needsGrant === "boolean" && typeof m.startInMarkup === "boolean") {
         return { type: "markupAccess", needsGrant: m.needsGrant, startInMarkup: m.startInMarkup };

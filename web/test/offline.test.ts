@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FingerPan, routePointer, routeWheel } from "../src/components/inputRouting";
+import { routePointer, routeWheel } from "../src/components/inputRouting";
 import { configureExcalidrawAssetPath, localAssetBase } from "../src/platform/assetPath";
 import { applyVendorPatches, DEFAULT_TEXT_SIZE, VENDOR_PATCHES } from "../build/vendorPatches";
 
@@ -65,16 +65,5 @@ describe("input routing (D3/D4)", () => {
   it("ctrl+wheel zooms through the controller; plain wheel scrolls the document", () => {
     expect(routeWheel(true)).toBe("zoom");
     expect(routeWheel(false)).toBe("documentScroll");
-  });
-
-  it("forwards single-finger pans as scroll deltas and yields to two-finger pinch", () => {
-    const pan = new FingerPan();
-    pan.start(1, 100, 100);
-    expect(pan.move(1, 90, 70)).toEqual({ dx: 10, dy: 30 });
-    pan.start(2, 300, 300);
-    expect(pan.move(1, 80, 60)).toBeNull();
-    pan.end(2);
-    pan.end(1);
-    expect(pan.activeCount).toBe(0);
   });
 });

@@ -341,6 +341,18 @@ public final class DocumentBridgeController {
         guard webIsReady, !isClosed else { return }
         transport.send(.rotate(direction: direction))
     }
+
+    /// Split view (Update018): View ▸ Split View, forwarded to the web core, which shows the document in two views.
+    public func requestSplit(_ action: SplitAction) {
+        guard webIsReady, !isClosed else { return }
+        transport.send(.split(action: action))
+    }
+
+    /// The Apple Pencil was double-tapped (Update018): the web core enters Annotate, or switches to Select there.
+    public func pencilDoubleTapped() {
+        guard webIsReady, !isClosed else { return }
+        transport.send(.pencilDoubleTap)
+    }
 }
 
 /// Lets exactly one of several racing tasks resume a continuation.

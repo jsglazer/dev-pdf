@@ -44,6 +44,9 @@ const at = (x: number, y: number, previous?: Range | null) => {
   return c && [c.startContainer.textContent, c.startOffset];
 };
 
+const touch = (type: string, at: [number, number][]) =>
+  Object.assign(new Event(type, { bubbles: true, cancelable: true }), { touches: at.map(([clientX, clientY]) => ({ clientX, clientY, touchType: "direct" })) });
+
 const originalRect = Range.prototype.getBoundingClientRect;
 afterEach(() => {
   Range.prototype.getBoundingClientRect = originalRect;
@@ -138,17 +141,12 @@ describe("Update017: a palm next to the Pencil", () => {
       } as unknown as ComponentProps<typeof DocumentScroller>;
       const view = render(<DocumentScroller {...props} />);
       const paper = view.getByTestId("paper");
-      const scrollBy = vi.fn();
-      view.container.querySelector<HTMLElement>(".scroller")!.scrollBy = scrollBy;
+      // The finger scrolls natively unless its touchmove is cancelled (Update018).
+      const held = () => !paper.dispatchEvent(touch("touchmove", [[300, 280]]));
       paper.dispatchEvent(pointer("pointerdown", 1, "pen", 100, 100));
-      paper.dispatchEvent(pointer("pointerdown", 2, "touch", 300, 300));
-      paper.dispatchEvent(pointer("pointermove", 2, "touch", 300, 280));
-      expect(scrollBy).not.toHaveBeenCalled();
-      paper.dispatchEvent(pointer("pointerup", 2, "touch", 300, 280));
+      expect(held()).toBe(true);
       paper.dispatchEvent(pointer("pointerup", 1, "pen", 100, 100));
-      paper.dispatchEvent(pointer("pointerdown", 3, "touch", 300, 300));
-      paper.dispatchEvent(pointer("pointermove", 3, "touch", 300, 280));
-      expect(scrollBy).toHaveBeenCalledWith(0, 20);
+      expect(held()).toBe(false);
     });
   });
 });

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
+  boundsOfQuads,
   cssColor,
   FREETEXT_LINE_HEIGHT,
   FREETEXT_MIN_WIDTH,
@@ -7,19 +8,28 @@ import {
   FREETEXT_PADDING,
   freeTextLines,
   hitTest,
+  isCircle,
+  isShape,
   isTextMarkup,
   lineStrip,
   lineQuads,
+  distToSegment,
   quadFromRect,
+  shapeBetween,
+  shapeHandles,
+  translateAnnot,
   wrapText,
   type Annot,
   type Measure,
   type Quad,
+  type ShapeGeometry,
+  type ShapeKind,
 } from "../annotations/model";
-import type { AnnotState, AnnotTextEdit, DocumentController, Mode } from "../controller/documentController";
+import { areaBounds, eraseInk, splitArea } from "../annotations/inkTools";
+import { kindOfTool, type AnnotState, type AnnotTextEdit, type DocumentController, type Mode } from "../controller/documentController";
 import { layOutTextCells } from "./textCells";
 import { caretInPage, selectWordAt, startTextSelectionDrag, textDirection, textRects } from "./textSelection";
-import { CANCEL_ANNOT_DRAG_EVENT } from "./inputRouting";
+import { CANCEL_ANNOT_DRAG_EVENT, setToolDrag } from "./inputRouting";
 import type { Point, Rect, Size } from "../geometry/coords";
 import type { PdfDocumentSource } from "../pdf/pdfSource";
 
@@ -31,10 +41,20 @@ interface Props {
   zoom: number;
   mode: Mode;
   annot: AnnotState;
+  /** Split view (Update018): false in the view without focus; a text box is edited in one view only. */
+  focused?: boolean;
+  /** A highlight whose end is being dragged: the page canvas paints it with these quads (null: as it is). */
+  onMarkPreview?: (preview: { id: string; quads: readonly Quad[] } | null) => void;
 }
 
 /** Touch tolerance for picking an annotation, in screen pixels. */
 const HIT_SLOP_PX = 8;
+/** The same for the handles of a selected annotation, which are small: with a finger or the Pencil they reach further. */
+const HANDLE_SLOP_PX = { mouse: 8, touch: 18 };
+/** Radius of the eraser on screen, so zooming in makes it finer on the page. */
+const ERASER_PX = 9;
+/** A shape dragged out smaller than this (screen pixels) was a click. */
+const MIN_SHAPE_PX = 4;
 
 type Drag =
   | { kind: "text"; anchor: Range | null; last: Range | null; start: Point; quads: Quad[] }
@@ -42,15 +62,21 @@ type Drag =
   | { kind: "move"; id: string; start: Point; dx: number; dy: number }
   | { kind: "resize"; id: string; start: Point; width: number; dw: number }
   | { kind: "tap"; start: Point }
-  /** iPad without a Pencil, Select tool, finger off every annotation: one finger scrolls the document. */
-  | { kind: "pan"; x: number; y: number };
+  // Update018
+  | { kind: "erase"; list: readonly Annot[]; at: Point }
+  | { kind: "shape"; tool: ShapeKind; start: Point; shape: ShapeGeometry | null }
+  | { kind: "reshape"; id: string; fixed: Point; shape: ShapeGeometry | null }
+  /** One end of a text mark. `fixed`: the other end, and its caret when there is text. */
+  | { kind: "markEnd"; id: string; box: Rect; fixed: Point; anchor: Range | null; last: Range | null; quads: Quad[] }
+  | { kind: "marquee"; start: Point; end: Point }
+  | { kind: "moveArea"; start: Point; dx: number; dy: number; list: readonly Annot[]; ids: ReadonlySet<string> };
 
 /**
  * Native annotations of one page (Update002): an SVG drawing them in displayed page points, the PDF.js
  * text layer (text selection in every mode, and the text the markup tools find), and in Annotate mode the
  * pointer handling for every tool. In Reading mode a mouse drag on the page selects text.
  */
-export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, annot }: Props) {
+export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, annot, focused = true, onMarkPreview }: Props) {
   const annots = controller.annotationsFor(page);
   const active = mode === "annotate";
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -87,13 +113,21 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
   // A second finger landed (iPad, no Pencil): drop the drag in progress; the fingers scroll / pinch.
   useEffect(() => {
     const cancel = () => {
-      if (!dragRef.current) return;
-      dragRef.current = null;
-      setPreview(null);
+      if (dragRef.current) endDrag();
     };
     window.addEventListener(CANCEL_ANNOT_DRAG_EVENT, cancel);
-    return () => window.removeEventListener(CANCEL_ANNOT_DRAG_EVENT, cancel);
+    return () => {
+      window.removeEventListener(CANCEL_ANNOT_DRAG_EVENT, cancel);
+      cancel(); // the page left the window in the middle of a drag
+    };
   }, []);
+
+  const endDrag = () => {
+    if (dragRef.current?.kind === "markEnd") onMarkPreview?.(null);
+    dragRef.current = null;
+    setToolDrag(false);
+    setPreview(null);
+  };
 
   const toPage = (clientX: number, clientY: number): Point => {
     const r = rootRef.current?.getBoundingClientRect();
@@ -130,22 +164,44 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
     return r.width > 2 && r.height > 2 ? [quadFromRect(r)] : [];
   };
 
+  /** A drag on a handle of the selected annotation: an end of a text mark, a corner of a shape, an end of a line. */
+  const handleDrag = (selected: Annot, p: Point, slop: number): Drag | null => {
+    if (isTextMarkup(selected.kind)) {
+      const ends = markEnds(selected);
+      if (!ends) return null;
+      const d = [ends.start, ends.end].map(([a, b]) => distToSegment(p, a, b));
+      if (Math.min(d[0]!, d[1]!) > slop) return null;
+      const [a, b] = d[0]! < d[1]! ? ends.end : ends.start;
+      const fixed = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const r = rootRef.current?.getBoundingClientRect();
+      const anchor = r ? caretAt(r.left + fixed.x * zoom, r.top + fixed.y * zoom) : null;
+      return { kind: "markEnd", id: selected.id, box: selected.rect, fixed, anchor, last: null, quads: [...(selected.quads ?? [])] };
+    }
+    const near = shapeHandles(selected)
+      .map((h) => ({ ...h, d: Math.hypot(h.at.x - p.x, h.at.y - p.y) }))
+      .sort((a, b) => a.d - b.d)[0];
+    return near && near.d <= slop ? { kind: "reshape", id: selected.id, fixed: near.fixed, shape: null } : null;
+  };
+
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (!active || e.button !== 0 || annot.textEdit) return;
     const p = toPage(e.clientX, e.clientY);
     const tool = annot.tool;
     dragPointer.current = e.pointerId;
-    e.currentTarget.setPointerCapture(e.pointerId);
     e.preventDefault();
+    dragRef.current = null;
     const selected = annot.selectedId ? annots.find((a) => a.id === annot.selectedId) : undefined;
-    if (selected?.kind === "freetext" && onResizeHandle(selected, p, HIT_SLOP_PX / zoom)) {
+    const handle = selected ? handleDrag(selected, p, (e.pointerType === "mouse" ? HANDLE_SLOP_PX.mouse : HANDLE_SLOP_PX.touch) / zoom) : null;
+    if (handle) {
+      dragRef.current = handle;
+      window.getSelection()?.removeAllRanges();
+    } else if (selected?.kind === "freetext" && onResizeHandle(selected, p, HIT_SLOP_PX / zoom)) {
       dragRef.current = { kind: "resize", id: selected.id, start: p, width: selected.rect.width, dw: 0 };
     } else if (tool === "select") {
       const hit = hitTest(annots, p, HIT_SLOP_PX / zoom);
       controller.selectAnnot(hit?.id ?? null);
       dragRef.current = hit && !isTextMarkup(hit.kind) ? { kind: "move", id: hit.id, start: p, dx: 0, dy: 0 } : null;
-      if (!hit && e.pointerType === "touch") dragRef.current = { kind: "pan", x: e.clientX, y: e.clientY };
-      // Off every annotation, Select drags a text selection (copy, or right-click → Highlight / Underline).
+      // Off every annotation a finger scrolls the page (natively, see DocumentScroller); otherwise Select drags a text selection (copy, or right-click → Highlight / Underline).
       if (hit) window.getSelection()?.removeAllRanges();
       else if (e.pointerType !== "touch") startTextSelectionDrag(e.nativeEvent);
     } else if (isTextMarkup(tool)) {
@@ -153,26 +209,64 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
       dragRef.current = { kind: "text", anchor, last: anchor, start: p, quads: [] };
     } else if (tool === "ink") {
       dragRef.current = { kind: "ink", points: [p] };
+    } else if (tool === "eraser") {
+      const list = controller.allAnnotations();
+      dragRef.current = { kind: "erase", list: eraseInk(list, page, p, p, ERASER_PX / zoom), at: p };
+    } else if (tool === "area") {
+      const area = annot.area?.page === page ? annot.area : null;
+      if (area && inside(areaBounds(annots, area), p, HIT_SLOP_PX / zoom)) {
+        const { list, ids } = splitArea(annots, area, newPreviewId());
+        dragRef.current = { kind: "moveArea", start: p, dx: 0, dy: 0, list, ids };
+      } else {
+        controller.clearArea();
+        dragRef.current = { kind: "marquee", start: p, end: p };
+      }
+    } else if (kindOfTool(tool) && isShape(kindOfTool(tool)!)) {
+      controller.selectAnnot(null);
+      dragRef.current = { kind: "shape", tool: kindOfTool(tool) as ShapeKind, start: p, shape: null };
     } else {
       dragRef.current = { kind: "tap", start: p };
     }
+    if (dragRef.current) e.currentTarget.setPointerCapture(e.pointerId);
+    setToolDrag(dragRef.current !== null);
     setPreview(dragRef.current);
   };
 
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
     const d = dragRef.current;
     if (!d || e.pointerId !== dragPointer.current) return;
-    if (d.kind === "pan") {
-      rootRef.current?.closest(".scroller")?.scrollBy(d.x - e.clientX, d.y - e.clientY);
-      d.x = e.clientX;
-      d.y = e.clientY;
-      return;
-    }
     const p = toPage(e.clientX, e.clientY);
     if (d.kind === "ink") {
       const events = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent];
       for (const ev of events) d.points.push(toPage(ev.clientX, ev.clientY));
-    } else if (d.kind === "move") {
+    } else if (d.kind === "erase") {
+      const events = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent];
+      for (const ev of events.length > 0 ? events : [e.nativeEvent]) {
+        const to = toPage(ev.clientX, ev.clientY);
+        d.list = eraseInk(d.list, page, d.at, to, ERASER_PX / zoom);
+        d.at = to;
+      }
+    } else if (d.kind === "shape") {
+      const big = Math.hypot(p.x - d.start.x, p.y - d.start.y) * zoom >= MIN_SHAPE_PX;
+      d.shape = big ? shapeBetween(d.tool, d.start, p, annot.shapeWidth, annot.tool === "circle" || e.shiftKey) : null;
+    } else if (d.kind === "reshape") {
+      const a = annots.find((x) => x.id === d.id);
+      if (a && isShape(a.kind)) d.shape = shapeBetween(a.kind, d.fixed, p, a.strokeWidth ?? 1, isCircle(a) || e.shiftKey);
+    } else if (d.kind === "markEnd") {
+      const caret = d.anchor && caretAt(e.clientX, e.clientY, d.last);
+      if (d.anchor && caret) {
+        d.last = caret;
+        const quads = textQuads(d.anchor, caret);
+        if (quads.length > 0) d.quads = quads;
+      } else if (!d.anchor) {
+        // No text there (an area marked on a scan): the side moves.
+        const quads = rectQuad({ x: d.fixed.x, y: d.box.y }, { x: p.x, y: d.box.y + d.box.height });
+        if (quads.length > 0) d.quads = quads;
+      }
+      onMarkPreview?.({ id: d.id, quads: d.quads });
+    } else if (d.kind === "marquee") {
+      d.end = p;
+    } else if (d.kind === "move" || d.kind === "moveArea") {
       d.dx = p.x - d.start.x;
       d.dy = p.y - d.start.y;
     } else if (d.kind === "resize") {
@@ -194,8 +288,7 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
   const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.pointerId !== dragPointer.current) return;
     const d = dragRef.current;
-    dragRef.current = null;
-    setPreview(null);
+    endDrag();
     if (!d) return;
     const tool = annot.tool;
     if (d.kind === "text" && isTextMarkup(tool)) {
@@ -206,6 +299,18 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
       controller.moveAnnot(d.id, d.dx, d.dy);
     } else if (d.kind === "resize") {
       controller.resizeFreeText(d.id, d.width + d.dw);
+    } else if (d.kind === "erase") {
+      controller.commitErase(d.list);
+    } else if (d.kind === "shape") {
+      if (d.shape) controller.addShape(page, d.shape);
+    } else if (d.kind === "reshape") {
+      if (d.shape) controller.reshape(d.id, d.shape);
+    } else if (d.kind === "markEnd") {
+      if (d.last || !d.anchor) controller.resizeTextMarkup(d.id, d.quads);
+    } else if (d.kind === "marquee") {
+      controller.selectArea(page, rectOf(d.start, d.end));
+    } else if (d.kind === "moveArea") {
+      controller.moveArea(d.dx, d.dy);
     } else if (d.kind === "tap" && (tool === "note" || tool === "freetext")) {
       const at = toPage(e.clientX, e.clientY);
       // The Text tool on an existing text box edits it rather than starting a new one on top of it.
@@ -218,7 +323,8 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
   };
 
   const onDoubleClick = (e: React.MouseEvent) => {
-    if (!active) return;
+    const made = kindOfTool(annot.tool);
+    if (!active || annot.tool === "eraser" || annot.tool === "area" || (made && isShape(made))) return;
     const at = toPage(e.clientX, e.clientY);
     const hit = hitTest(annots, at, HIT_SLOP_PX / zoom);
     if (hit && (hit.kind === "note" || hit.kind === "freetext")) {
@@ -236,22 +342,33 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
   const moving = preview?.kind === "move" ? preview : null;
   const resizing = preview?.kind === "resize" ? preview : null;
   const measure = controller.measureText;
-  const inlineEdit = annot.textEdit?.kind === "freetext" && annot.textEdit.page === page ? annot.textEdit : null;
+  const inlineEdit = focused && annot.textEdit?.kind === "freetext" && annot.textEdit.page === page ? annot.textEdit : null;
   /** What the layer draws for `a`: the live width while its resize handle is dragged. */
   const shown = (a: Annot): Annot => {
     if (resizing?.id === a.id) return { ...a, rect: { ...a.rect, width: a.rect.width + resizing.dw } };
+    if (preview?.kind === "reshape" && preview.id === a.id && preview.shape) return { ...a, ...preview.shape };
+    if (preview?.kind === "markEnd" && preview.id === a.id) return { ...a, quads: preview.quads, rect: boundsOfQuads(preview.quads) };
     if (a.kind !== "freetext") return a;
     const width = clampFreeTextWidth(a.rect.x, a.rect.width, sizePt.width);
     return width === a.rect.width ? a : { ...a, rect: { ...a.rect, width } };
   };
   const previewColor = isTextMarkup(annot.tool) ? annot.colors[annot.tool as Annot["kind"]] : annot.colors.ink;
+  /** The page's annotations as the drag in progress leaves them. */
+  const drawn =
+    preview?.kind === "erase"
+      ? preview.list.filter((a) => a.page === page)
+      : preview?.kind === "moveArea"
+        ? preview.list.map((a) => (preview.ids.has(a.id) ? translateAnnot(a, preview.dx, preview.dy) : a))
+        : annots;
+  const area = active && annot.area?.page === page ? areaBounds(annots, annot.area) : null;
+  const areaShift = preview?.kind === "moveArea" ? preview : { dx: 0, dy: 0 };
 
   return (
     <div ref={rootRef} className={`annot-layer${active ? " active" : ""}`} data-annot-page={page}>
       {/* Highlights are painted into the PDF canvas itself with a multiply blend (PdfPageCanvas), not here:
           a CSS blend across the canvas's composited layer drew opaque boxes over the text in the app. */}
       <svg className="annot-svg" viewBox={`0 0 ${sizePt.width} ${sizePt.height}`} preserveAspectRatio="none">
-        {annots
+        {drawn
           .filter((a) => a.kind !== "highlight" && a.id !== inlineEdit?.id)
           .map((a) => (
             <g key={a.id} transform={moving?.id === a.id ? `translate(${moving.dx} ${moving.dy})` : undefined}>
@@ -265,6 +382,7 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
             .map(shown)
             .map((a) => (
               <g key="sel">
+                {active && !moving && <MarkHandles a={a} zoom={zoom} />}
                 <rect
                   className="annot-selection"
                   x={a.rect.x - 2 + (moving?.id === a.id ? moving.dx : 0)}
@@ -285,6 +403,23 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
                 )}
               </g>
             ))}
+        {preview?.kind === "shape" && preview.shape && (
+          <AnnotShape
+            a={{
+              id: "new",
+              page,
+              opacity: 1,
+              contents: "",
+              color: annot.colors[preview.shape.kind],
+              strokeWidth: annot.shapeWidth,
+              ...(annot.shapeFill ? { fill: annot.shapeFill, fillOpacity: annot.shapeFillOpacity } : {}),
+              ...preview.shape,
+            }}
+          />
+        )}
+        {preview?.kind === "erase" && <circle className="annot-eraser" cx={preview.at.x} cy={preview.at.y} r={ERASER_PX / zoom} />}
+        {preview?.kind === "marquee" && <rect className="annot-marquee" {...rectOf(preview.start, preview.end)} />}
+        {area && <rect className="annot-selection area" x={area.x - 3 + areaShift.dx} y={area.y - 3 + areaShift.dy} width={area.width + 6} height={area.height + 6} />}
         {preview?.kind === "text" &&
           preview.quads.map((q, i) => (
             <polygon key={i} points={pts([q[0], q[1], q[3], q[2]])} fill={cssColor(previewColor, 0.35)} />
@@ -320,9 +455,7 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={(e) => {
-            if (e.pointerId !== dragPointer.current) return;
-            dragRef.current = null;
-            setPreview(null);
+            if (e.pointerId === dragPointer.current) endDrag();
           }}
           onDoubleClick={onDoubleClick}
         />
@@ -344,6 +477,48 @@ export function AnnotationLayer({ controller, source, page, sizePt, zoom, mode, 
 
 function pts(points: readonly Point[]): string {
   return points.map((p) => `${p.x},${p.y}`).join(" ");
+}
+
+const rectOf = (a: Point, b: Point): Rect => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) });
+
+const inside = (r: Rect, p: Point, slop: number): boolean =>
+  p.x >= r.x - slop && p.x <= r.x + r.width + slop && p.y >= r.y - slop && p.y <= r.y + r.height + slop;
+
+/** Ids for the pieces shown while an area selection is moved; the real ones are given when it is dropped. */
+function newPreviewId(): () => string {
+  let n = 0;
+  return () => `preview${n++}`;
+}
+
+/** The two ends of a text mark, each as the edge of its line box (top, bottom). */
+function markEnds(a: Annot): { start: [Point, Point]; end: [Point, Point] } | null {
+  const first = a.quads?.[0];
+  const last = a.quads?.[a.quads.length - 1];
+  return first && last ? { start: [first[0], first[2]], end: [last[1], last[3]] } : null;
+}
+
+/** Handles of the selected annotation (Update018): the ends of a text mark, the corners of a shape, the ends of a line. */
+function MarkHandles({ a, zoom }: { a: Annot; zoom: number }) {
+  if (isTextMarkup(a.kind)) {
+    const ends = markEnds(a);
+    if (!ends) return null;
+    const { start, end } = ends;
+    return (
+      <>
+        <line className="annot-mark-edge" x1={start[0].x} y1={start[0].y} x2={start[1].x} y2={start[1].y} />
+        <line className="annot-mark-edge" x1={end[0].x} y1={end[0].y} x2={end[1].x} y2={end[1].y} />
+        <circle className="annot-resize-handle" data-handle="start" cx={start[0].x} cy={start[0].y} r={5 / zoom} />
+        <circle className="annot-resize-handle" data-handle="end" cx={end[1].x} cy={end[1].y} r={5 / zoom} />
+      </>
+    );
+  }
+  return (
+    <>
+      {shapeHandles(a).map((h, i) => (
+        <rect key={i} className="annot-resize-handle" x={h.at.x - 4 / zoom} y={h.at.y - 4 / zoom} width={8 / zoom} height={8 / zoom} rx={2 / zoom} />
+      ))}
+    </>
+  );
 }
 
 /** True when `p` (page points) is on the resize handle at the middle of a text box's right edge. */
@@ -406,7 +581,8 @@ function InlineTextEditor(p: { edit: AnnotTextEdit; zoom: number; fontSize: numb
   );
 }
 
-function AnnotShape({ a, measure }: { a: Annot; measure?: Measure }) {
+/** One annotation, drawn in page points (also in the thumbnails of the Pages tab). */
+export function AnnotShape({ a, measure }: { a: Annot; measure?: Measure }) {
   const color = cssColor(a.color);
   switch (a.kind) {
     case "highlight":
@@ -428,6 +604,17 @@ function AnnotShape({ a, measure }: { a: Annot; measure?: Measure }) {
           ))}
         </g>
       );
+    case "rect":
+    case "oval": {
+      const { x, y, width, height } = a.rect;
+      const look = { stroke: color, strokeWidth: a.strokeWidth ?? 1, strokeOpacity: a.opacity, fill: a.fill ? cssColor(a.fill) : "none", fillOpacity: a.fillOpacity ?? 1 };
+      return a.kind === "rect" ? (
+        <rect x={x} y={y} width={width} height={height} {...look} />
+      ) : (
+        <ellipse cx={x + width / 2} cy={y + height / 2} rx={width / 2} ry={height / 2} {...look} />
+      );
+    }
+    case "line":
     case "ink":
       return (
         <g opacity={a.opacity} fill="none" stroke={color} strokeWidth={a.strokeWidth ?? 1} strokeLinecap="round" strokeLinejoin="round">
