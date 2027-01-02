@@ -42,6 +42,7 @@ import {
   type RGB,
 } from "./model";
 import { PdfOutline, type OutlineItem } from "./outline";
+import { PdfPagemarks, type Pagemark } from "./pagemarks";
 
 /**
  * Reads and writes native annotations with pdf-lib (Update002).
@@ -129,6 +130,7 @@ export class AnnotatedPdf {
   private queue: Promise<unknown> = Promise.resolve();
   /** The PDF's outline (bookmarks); null when it could not be read, and bookmarks are then read-only. */
   readonly outline: PdfOutline | null;
+  readonly pagemarks: PdfPagemarks;
 
   private constructor(
     private readonly doc: PDFDocument,
@@ -147,6 +149,7 @@ export class AnnotatedPdf {
       outline = null; // a malformed or oversized outline never stops annotations; it is then read-only
     }
     this.outline = outline;
+    this.pagemarks = new PdfPagemarks(doc);
   }
 
   /**
@@ -235,10 +238,11 @@ export class AnnotatedPdf {
    * Brings the pdf-lib document in line with `annots` and returns the serialized file. Only annotations
    * that changed since the last call are touched; everything else in the file is carried over as is.
    */
-  save(annots: readonly Annot[], outline?: readonly OutlineItem[], rotations?: readonly PageRotation[]): Promise<Uint8Array> {
+  save(annots: readonly Annot[], outline?: readonly OutlineItem[], rotations?: readonly PageRotation[], pagemarks?: readonly Pagemark[]): Promise<Uint8Array> {
     const run = this.queue.then(() => {
       if (rotations) this.applyRotations(rotations);
       if (outline && this.outline) this.outline.apply(outline);
+      if (pagemarks) this.pagemarks.apply(pagemarks);
       return this.applyAndSerialize(annots);
     });
     this.queue = run.catch(() => undefined);

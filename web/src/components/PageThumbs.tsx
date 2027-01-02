@@ -13,6 +13,8 @@ interface Props {
   source: PdfDocumentSource;
   previewCache: PreviewCache;
   currentPage: number;
+  /** A page to bring into view here without moving the document (a pagemark was clicked); `nonce` tells repeats apart. */
+  shown: { page: number; nonce: number } | null;
   onNavigate: (page: number) => void;
 }
 
@@ -44,8 +46,8 @@ export function layOutThumbs(sizes: readonly { width: number; height: number }[]
   return { thumbs, zoom, height: top };
 }
 
-/** The Pages tab of the sidebar (Update018): every page as a thumbnail, with its annotations and markup. Only those near the visible part are drawn. */
-export function PagesTab({ state, controller, source, previewCache, currentPage, onNavigate }: Props) {
+/** The pane at the bottom of the sidebar: every page as a thumbnail, with its annotations and markup. Only those near the visible part are drawn. */
+export function PageThumbs({ state, controller, source, previewCache, currentPage, shown, onNavigate }: Props) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [view, setView] = useState({ top: 0, width: 240, height: 600 });
   const { thumbs, zoom, height } = useMemo(() => layOutThumbs(state.pageSizes, view.width - 2 * SIDE), [state.pageSizes, view.width]);
@@ -70,14 +72,19 @@ export function PagesTab({ state, controller, source, previewCache, currentPage,
     return () => clearTimeout(t);
   }, [zoom]);
 
-  // Keep the page showing in view.
-  useEffect(() => {
+  const reveal = (page: number) => {
     const body = rootRef.current?.parentElement;
-    const t = thumbs[currentPage - 1];
+    const t = thumbs[page - 1];
     if (!body || !t) return;
     const visible = t.top >= body.scrollTop && t.top + t.height + LABEL <= body.scrollTop + body.clientHeight;
-    if (!visible) body.scrollTop = Math.max(0, t.top - (body.clientHeight - t.height) / 2);
-  }, [currentPage]);
+    // Centred, or from its top when the pane is shorter than the thumbnail.
+    if (!visible) body.scrollTop = Math.max(0, t.top - Math.max(GAP / 2, (body.clientHeight - t.height) / 2));
+  };
+  // Keep the page showing in view.
+  useEffect(() => reveal(currentPage), [currentPage]);
+  useEffect(() => {
+    if (shown) reveal(shown.page);
+  }, [shown?.nonce]);
 
   const near = thumbs.filter((t) => t.top + t.height > view.top - view.height / 2 && t.top < view.top + view.height * 1.5);
   return (
@@ -90,7 +97,7 @@ export function PagesTab({ state, controller, source, previewCache, currentPage,
           <button
             key={t.page}
             type="button"
-            className={`thumb${t.page === currentPage ? " current" : ""}`}
+            className={`thumb${t.page === currentPage ? " current" : ""}${t.page === shown?.page ? " shown" : ""}`}
             data-thumb={t.page}
             aria-label={`Page ${t.page}`}
             aria-current={t.page === currentPage ? "page" : undefined}

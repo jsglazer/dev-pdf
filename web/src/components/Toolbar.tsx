@@ -47,7 +47,7 @@ export function Toolbar(p: Props) {
         onClick={p.onToggleSidebar}
         aria-pressed={p.sidebarOpen}
         aria-label="Sidebar"
-        title="Sidebar: pages, bookmarks, outline, annotations and markup"
+        title="Sidebar: bookmarks, outline, annotations, markup, pagemarks and page thumbnails"
       >
         ☰
       </button>

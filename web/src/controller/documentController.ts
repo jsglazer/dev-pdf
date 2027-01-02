@@ -28,6 +28,7 @@ import {
   type TextMarkupKind,
 } from "../annotations/model";
 import type { AnnotatedPdf } from "../annotations/pdfAnnotations";
+import { sortPagemarks, type Pagemark } from "../annotations/pagemarks";
 import { addHighlight } from "../annotations/highlightMerge";
 import { refreshArea, selectArea, splitArea, type AreaSelection } from "../annotations/inkTools";
 import { addBookmark, insertOutlineItem, moveOutlineItem, removeOutlineItem, updateOutlineItem, type OutlineItem, type OutlineMove, type OutlinePlace } from "../annotations/outline";
@@ -179,6 +180,8 @@ export interface ControllerState {
   outline: readonly OutlineItem[];
   /** False when the outline can only be read (pdf-lib cannot write this PDF). */
   outlineEditable: boolean;
+  /** Named pages, in page order; editable whenever annotations are. */
+  pagemarks: readonly Pagemark[];
   /** Find (Update006): the latest Edit ▸ Find request from the native menu; `nonce` tells repeats apart. */
   findRequest: { action: FindAction; nonce: number } | null;
   /** Rotate (Update014): the latest request from the native menu; the page showing is the one that turns. */
@@ -224,6 +227,7 @@ const INITIAL: ControllerState = {
   markupNeedsGrant: false,
   outline: [],
   outlineEditable: false,
+  pagemarks: [],
   findRequest: null,
   rotateRequest: null,
   splitRequest: null,
@@ -866,6 +870,35 @@ export class DocumentController {
     this.annotStore?.markChanged(); // written into the PDF with the annotations (1 s debounce)
   }
 
+  // ---- pagemarks ------------------------------------------------------------------------------------
+
+  /** Names `page`; returns the pagemark's id, or null when this PDF can't be edited. */
+  addPagemark = (page: number, name: string): string | null => {
+    if (!this.annotated || !this.state.annot.available || page < 1 || page > this.state.pageSizes.length) return null;
+    const id = this.annotated.pagemarks.newId();
+    this.setPagemarks([...this.state.pagemarks, { id, name: name.trim() || `Page ${page}`, page }]);
+    return id;
+  };
+
+  renamePagemark = (id: string, name: string): void => {
+    const t = name.trim();
+    if (t) this.setPagemarks(this.state.pagemarks.map((m) => (m.id === id ? { ...m, name: t } : m)));
+  };
+
+  retargetPagemark = (id: string, page: number): void => {
+    if (page < 1 || page > this.state.pageSizes.length) return;
+    this.setPagemarks(this.state.pagemarks.map((m) => (m.id === id ? { ...m, page } : m)));
+  };
+
+  deletePagemark = (id: string): void => this.setPagemarks(this.state.pagemarks.filter((m) => m.id !== id));
+
+  private setPagemarks(marks: Pagemark[]): void {
+    const next = sortPagemarks(marks);
+    if (!this.state.annot.available || JSON.stringify(next) === JSON.stringify(this.state.pagemarks)) return;
+    this.set({ pagemarks: next });
+    this.annotStore?.markChanged();
+  }
+
   // ---- bridge -------------------------------------------------------------------------------------
 
   private async handle(message: NativeToWebMessage): Promise<void> {
@@ -986,6 +1019,7 @@ export class DocumentController {
         warnings: parsed.warnings,
         outline,
         outlineEditable,
+        pagemarks: this.annotated?.pagemarks.initial ?? [],
         annot: { ...DEFAULT_ANNOT, ...tools, signed, available: this.annotated !== null && !signed, unavailableReason: this.annotated && !signed ? null : annotReason },
       });
       if (this.startInMarkupWhenReady) {
@@ -1018,7 +1052,7 @@ export class DocumentController {
   /** Serializes the annotations into the PDF and asks the shell to write it over the original file. */
   private readonly persistPdf = async (annots: readonly Annot[], _trigger: FlushTrigger, rotations: readonly PageRotation[]): Promise<boolean> => {
     if (!this.annotated) return false;
-    const bytes = await this.annotated.save(annots, this.state.outlineEditable ? this.state.outline : undefined, rotations);
+    const bytes = await this.annotated.save(annots, this.state.outlineEditable ? this.state.outline : undefined, rotations, this.state.pagemarks);
     const requestId = `pdf-${this.nextRequest++}`;
     return new Promise<boolean>((resolve) => {
       this.pendingPdfSaves.set(requestId, resolve);
@@ -1079,7 +1113,7 @@ export class DocumentController {
     if (!source || !store) throw new Error("no document is open");
     await this.flush("manual");
     // With native annotations the display copy has them stripped: flatten the real file instead.
-    const original = this.annotated && this.annotStore ? await this.annotated.save(this.annotStore.all, this.state.outlineEditable ? this.state.outline : undefined, this.annotStore.rotations) : await source.getData();
+    const original = this.annotated && this.annotStore ? await this.annotated.save(this.annotStore.all, this.state.outlineEditable ? this.state.outline : undefined, this.annotStore.rotations, this.state.pagemarks) : await source.getData();
     const pages = new Map<number, readonly SidecarElement[]>();
     for (let p = 1; p <= this.state.pageSizes.length; p++) {
       const els = store.elements(p);

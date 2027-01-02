@@ -581,7 +581,7 @@ function InlineTextEditor(p: { edit: AnnotTextEdit; zoom: number; fontSize: numb
   );
 }
 
-/** One annotation, drawn in page points (also in the thumbnails of the Pages tab). */
+/** One annotation, drawn in page points (also in the page thumbnails). */
 export function AnnotShape({ a, measure }: { a: Annot; measure?: Measure }) {
   const color = cssColor(a.color);
   switch (a.kind) {

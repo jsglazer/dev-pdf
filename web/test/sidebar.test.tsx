@@ -38,7 +38,7 @@ describe("Sidebar (Update004)", () => {
     const { controller, source } = await boot();
     const onNavigate = vi.fn();
     const view = (tab: SidebarTab) => (
-      <Sidebar tab={tab} onTab={() => undefined} state={controller.getState()} controller={controller} source={source} previewCache={new PreviewCache(async () => null)} currentPage={2} onNavigate={onNavigate} renameRequest={null} />
+      <Sidebar tab={tab} onTab={() => undefined} state={controller.getState()} controller={controller} source={source} previewCache={new PreviewCache(async () => null)} currentPage={2} onNavigate={onNavigate} renameRequest={null} tabsRatio={0.4} onTabsRatio={() => undefined} />
     );
     const r = render(view("bookmarks"));
     expect(r.getByText(/No bookmarks yet/)).toBeTruthy();

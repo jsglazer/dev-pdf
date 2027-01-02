@@ -11,7 +11,7 @@ import { createMemoryTransportPair } from "../src/bridge/transport";
 import { DocumentScroller } from "../src/components/DocumentScroller";
 import { resetStylusSeen, setToolDrag } from "../src/components/inputRouting";
 import { OutlineTab } from "../src/components/OutlineTab";
-import { layOutThumbs } from "../src/components/PagesTab";
+import { layOutThumbs } from "../src/components/PageThumbs";
 import { DocumentController } from "../src/controller/documentController";
 import { ZoomController } from "../src/geometry/zoom";
 import { FakeScheduler, fakePdfSource } from "./fixtures/fakes";

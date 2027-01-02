@@ -23,7 +23,7 @@ import { copyPlainText, unwrappedSelectionText } from "./unwrapCopy";
 const NARROW_PX = 640;
 
 /** The sidebar's width (Update018), in px: to start with, and how far it can be dragged. */
-const SIDEBAR_WIDTH = 300;
+const SIDEBAR_WIDTH = 310;
 const SIDEBAR_MIN = 180;
 const SIDEBAR_MAX = 640;
 
@@ -82,7 +82,8 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
   const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_WIDTH);
   const [richDialog, setRichDialog] = useState<{ kind: RichKind; source: string; editId: string | null } | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("pages");
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("bookmarks");
+  const [tabsRatio, setTabsRatio] = useState(0.4);
   const [renameRequest, setRenameRequest] = useState<{ id: string; nonce: number } | null>(null);
   const [textMenu, setTextMenu] = useState<TextMenu | null>(null);
   /** PDF text is selected (Update009): the Annotate colour swatches then mark it. */
@@ -526,6 +527,8 @@ export function App({ controller, scheduler, renderPreview, equations }: Props) 
             currentPage={currentPage}
             onNavigate={sidebarNavigate}
             renameRequest={renameRequest}
+            tabsRatio={tabsRatio}
+            onTabsRatio={setTabsRatio}
           />
         )}
         {sidebarOpen && (

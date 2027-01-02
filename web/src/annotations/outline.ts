@@ -274,7 +274,7 @@ function setOrDelete(dict: PDFDict, key: string, value: PDFRef | undefined): voi
   else dict.delete(N(key));
 }
 
-function textOf(obj: PDFObject | undefined, ctx: PDFContext): string | null {
+export function textOf(obj: PDFObject | undefined, ctx: PDFContext): string | null {
   const o = obj instanceof PDFRef ? ctx.lookup(obj) : obj;
   if (o instanceof PDFString || o instanceof PDFHexString) {
     try {
