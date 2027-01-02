@@ -32,6 +32,9 @@ final class DocumentModel {
     /// Whether this is the document that commands act on.
     @ObservationIgnored var hasFocus: (() -> Bool)?
 
+    /// The PDF on disk is not the one showing any more: the tab opens it again.
+    @ObservationIgnored var onNewerVersion: (() -> Void)?
+
     @ObservationIgnored private let environment: AppEnvironment
     @ObservationIgnored private let plan: SidecarAccessPlan
     @ObservationIgnored private let startInMarkup: Bool
@@ -40,6 +43,7 @@ final class DocumentModel {
     @ObservationIgnored private let navigationDelegate = LocalOnlyNavigationDelegate()
     @ObservationIgnored private var reloadBudget = ReloadBudget()
     @ObservationIgnored private var isClosed = false
+    @ObservationIgnored private var isCheckingVersion = false
     /// This document should get the keyboard as soon as its web view is in a window.
     @ObservationIgnored private var wantsFocus = false
     @ObservationIgnored private(set) var controller: DocumentBridgeController?
@@ -69,6 +73,9 @@ final class DocumentModel {
         guard controller == nil, !isClosed else { return }
         AppLog.document.info("opening a document")
         do {
+            // Dropbox may hold an older copy on this device; ask it for the newest one before reading.
+            let fetched = await fetchLatest(timeout: .seconds(8))
+            guard !isClosed else { return }
             // Coordinated read + SHA-256, both off the main actor: for an online-only Dropbox file this
             // blocks while the File Provider downloads it; the UI shows the loading state meanwhile.
             let loaded = try await PDFLoader.load(pdfURL, io: environment.io)
@@ -76,8 +83,7 @@ final class DocumentModel {
             // Both the sidecar (`deck.pdfmarkup` next to the PDF) and native annotations (written into the
             // PDF itself) are reached under the PDF's own security scope and that of the granted root
             // covering it, if any. On macOS the sidecar is a sandbox related item of the PDF.
-            var scopes = [pdfURL]
-            if case let .sibling(root) = plan { scopes.append(root) }
+            let scopes = scopes
             let store: SidecarStorageProvider? = switch plan {
             case .sibling, .relatedItem:
                 SiblingSidecarStore(scopes: scopes, relatedItem: SidecarAccessPlanner.platformAllowsRelatedItems, io: environment.io)
@@ -135,8 +141,52 @@ final class DocumentModel {
             controller.prefetchOpen()
             await MarkupWebViewFactory.load(webView)
             if phase == .loading { phase = .ready }
+            // No answer in time: the local copy is showing. Keep asking in the background.
+            if fetched.mayBeOutdated { Task { await checkForNewerVersion(warning: true) } }
         } catch {
             phase = .failed(error.localizedDescription)
+        }
+    }
+
+    /// The PDF's own security scope and that of the granted folder covering it, if any.
+    private var scopes: [URL] {
+        if case let .sibling(root) = plan { [pdfURL, root] } else { [pdfURL] }
+    }
+
+    // MARK: Newer versions from the cloud
+
+    /// iOS: has the cloud provider bring the PDF and its markup file up to date. On the Mac the provider keeps local files current by itself.
+    private func fetchLatest(timeout: Duration) async -> LatestVersion.Outcome {
+        #if os(iOS)
+        let scopes = scopes
+        async let pdf = LatestVersion.fetch(pdfURL, scopes: scopes, timeout: timeout)
+        if case .sibling = plan {
+            _ = await LatestVersion.fetch(SiblingSidecarStore.sidecarURL(forPDF: pdfURL), scopes: scopes, timeout: timeout)
+        }
+        let outcome = await pdf
+        AppLog.document.info("newest version from the cloud: \(String(describing: outcome), privacy: .public)")
+        return outcome
+        #else
+        return .notInCloud
+        #endif
+    }
+
+    /// Opens the document again if its file changed since it was read. Runs when the app becomes active and when an open PDF is chosen again from Recents.
+    /// Unsaved work is saved first; if that fails because the file changed, the annotated copy goes to PDF Backups and the document stays as it is.
+    func checkForNewerVersion(warning: Bool = false) async {
+        guard let controller, !isClosed, !isCheckingVersion else { return }
+        isCheckingVersion = true
+        defer { isCheckingVersion = false }
+        _ = await controller.requestFlush(.background)
+        let outcome = await fetchLatest(timeout: .seconds(60))
+        guard !isClosed else { return }
+        await controller.handleForeground()
+        if await controller.pdfChangedOnDisk() {
+            guard !isClosed, !isPrinting, exportedFile == nil else { return }
+            AppLog.document.info("the PDF changed on disk; opening it again")
+            onNewerVersion?()
+        } else if warning, outcome.mayBeOutdated {
+            alertMessage = "The newest version of “\(displayName)” could not be downloaded, so this may be an older copy. Close the tab and open it again to retry."
         }
     }
 
@@ -170,6 +220,7 @@ final class DocumentModel {
 
     func didBecomeActive() async {
         await controller?.handleForeground()
+        Task { await checkForNewerVersion() }
     }
 
     /// Bounded: the controller's flush times out if the page never answers, so the scheme handler and

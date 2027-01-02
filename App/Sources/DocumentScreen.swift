@@ -47,6 +47,10 @@ final class DocumentStore {
     init(library: LibraryModel, environment: AppEnvironment) {
         self.library = library
         self.environment = environment
+        library.onReopen = { [weak self] id in
+            guard let model = self?.models[id] else { return }
+            Task { await model.checkForNewerVersion() }
+        }
     }
 
     func model(_ id: UUID?) -> DocumentModel? { id.flatMap { models[$0] } }
@@ -64,6 +68,7 @@ final class DocumentStore {
             model.onMarkupNeedsFolder = { [library] in library.requestImport(.folder, reopening: request.pdfURL, startsMarkup: true) }
             model.onFocus = { [library] in library.tabs.focus(request.id) }
             model.hasFocus = { [library] in library.tabs.focusedID == request.id }
+            model.onNewerVersion = { [library] in library.reloadTab(request.id) }
             model.setProfileCSS(profileCSS)
             models[request.id] = model
             Task { await model.load() }

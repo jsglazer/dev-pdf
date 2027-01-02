@@ -298,6 +298,12 @@ public final class DocumentBridgeController {
         return action
     }
 
+    /// Whether another device or app replaced the PDF since it was opened here; runs after every queued save, so this document's own saves never count.
+    public func pdfChangedOnDisk() async -> Bool {
+        guard !isClosed else { return false }
+        return await runInOrder { session in await session.pdfChangedOnDisk() }.value
+    }
+
     /// Flushes (bounded) and snapshots the final state; call before the document view is torn down.
     /// Always finishes, even when the page is dead, and is safe to call more than once.
     public func close() async {

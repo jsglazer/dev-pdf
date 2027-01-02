@@ -33,6 +33,8 @@ public final class LibraryModel {
     public private(set) var roots: [URL] = []
     /// The open documents (Update007): tabs, the side-by-side pair, and the focused pane.
     public var tabs = DocumentTabs()
+    /// A PDF that is already open was chosen again (Recents, Files, Finder): the app checks whether its file changed since.
+    @ObservationIgnored public var onReopen: ((UUID) -> Void)?
     public var errorMessage: String?
     /// The open PDF whose File Info is showing (Update015).
     public var infoRequest: OpenRequest?
@@ -66,7 +68,17 @@ public final class LibraryModel {
     public func open(_ pdfURL: URL, startInMarkup: Bool = false, reload: Bool = false) {
         rememberRecent(pdfURL)
         let plan = SidecarAccessPlanner.plan(pdfURL: pdfURL, roots: rootStore, relatedItemsAllowed: relatedItemsAllowed)
-        tabs.open(OpenRequest(pdfURL: pdfURL, plan: plan, startInMarkup: startInMarkup), replacing: reload || startInMarkup)
+        let replacing = reload || startInMarkup
+        let alreadyOpen = replacing ? nil : tabs.tab(for: pdfURL)
+        tabs.open(OpenRequest(pdfURL: pdfURL, plan: plan, startInMarkup: startInMarkup), replacing: replacing)
+        if let alreadyOpen { onReopen?(alreadyOpen.id) }
+    }
+
+    /// Opens the PDF of tab `id` again in the same place: its file changed on disk.
+    public func reloadTab(_ id: UUID) {
+        guard let url = tabs.tab(id)?.pdfURL else { return }
+        let plan = SidecarAccessPlanner.plan(pdfURL: url, roots: rootStore, relatedItemsAllowed: relatedItemsAllowed)
+        tabs.replace(id, with: OpenRequest(pdfURL: url, plan: plan))
     }
 
     /// - Parameter startsMarkup: the reopened PDF goes straight into Markup.

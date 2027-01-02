@@ -48,6 +48,8 @@ public struct PDFSaveOutcome: Equatable, Sendable {
 public protocol PDFFileStore: Sendable {
     /// Overwrites the PDF only if `check` accepts the bytes there now (nil: no file).
     func updatePDF(_ data: Data, check: (Data?) throws -> Void) throws
+    /// The bytes there now (nil: no file).
+    func readPDF() throws -> Data?
 }
 
 /// Production `PDFFileStore`: checked, atomic, coordinated write of the PDF, under the security
@@ -71,6 +73,10 @@ public struct CoordinatedPDFFile: PDFFileStore {
 
     public func updatePDF(_ data: Data, check: (Data?) throws -> Void) throws {
         try withScopes { try io.coordinatedUpdate(data, at: url, check: check) }
+    }
+
+    public func readPDF() throws -> Data? {
+        try withScopes { try io.coordinatedRead(at: url) }
     }
 }
 
@@ -182,6 +188,14 @@ public actor DocumentSession {
             if let onDisk { _ = try? ring.push(onDisk, for: identity.sha256) }
         }
         return action
+    }
+
+    /// Whether the PDF on disk is a different, complete PDF from the one this session last read or wrote, so the document should be opened again. False while annotations could not be saved (`unsavedCopy`): those stay on screen.
+    public func pdfChangedOnDisk() -> Bool {
+        guard unsavedCopy == nil, let data = try? pdfFile?.readPDF() else { return false }
+        // A file still being written has no end marker yet; the next check sees the finished one.
+        guard data.prefix(5) == Data("%PDF-".utf8), data.suffix(4096).range(of: Data("%%EOF".utf8)) != nil else { return false }
+        return PDFFingerprint.sha256Hex(of: data) != identity.sha256
     }
 
     /// The document with the hash of the PDF bytes now on disk.
